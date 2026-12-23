@@ -47,13 +47,13 @@ Fields: `config_entry_id?`, `cycle_start` (date, required), `start` (date, requi
 `end` (date, required).
 
 - `cycle_start` picks the closed record to edit by its current start date.
-- `start` and `end` are the bill's dates as printed: `end` is the **last day** of the
-  cycle (inclusive). The record's exclusive end is `end + 1 day`.
+- `start` and `end` are the bill's dates as printed: the two meter-read dates. Usage counts
+  from `start` up to, not including, `end`, which starts the next cycle.
 - Validation, each a `ServiceValidationError` with its own translation key:
   - `cycle_not_found`: no closed record starts on `cycle_start`;
   - `cycle_not_editable`: the record's source is `utility` (only estimated boundaries are
     edited);
-  - `invalid_dates`: `end` is before `start`;
+  - `invalid_dates`: `end` is not after `start`;
   - `cycle_overlap`: the new range overlaps another closed record, or ends after the
     current cycle starts.
   Neighbours are never moved automatically: to widen a cycle into its neighbour, shrink the
@@ -88,7 +88,7 @@ the error code `not_found`.
 {
   "currency": "USD",
   "export_mode": "none",
-  "tolerance_pct": 2.0,
+  "tolerance_pct": 3.0,
   "has_tariff": true,
   "current": { "...record...": "", "projected_cost": { "...cost...": "" } },
   "cycles": [ { "...record...": "" } ]
@@ -96,7 +96,7 @@ the error code `not_found`.
 ```
 
 - Records use `CycleRecord.to_dict()` (the Store format) plus `estimated` (bool) and
-  `last_day` (the inclusive end, for display).
+  `last_day` (the last day counted; a picked range is displayed with it).
 - `current` is the open cycle, costed to date; `projected_cost` is null without a tariff
   or before any data. `cycles` are the closed records, newest first.
 
@@ -151,7 +151,7 @@ and deleted when the condition clears, on unload and on removal.
 
 - **Service field `config_entry_id`, not `entry_id`, and optional.** That is HA's
   convention for actions that target an entry, and it lets the single-entry case omit it.
-- **`set_cycle_dates` takes the bill's inclusive last day as `end`.** Users copy dates from
-  a bill; the exclusive end stays internal.
+- **`set_cycle_dates` takes the bill's read date as `end`.** Users copy dates from a bill,
+  which names a period by its two reads.
 - **History is repriced on settings changes** (§2), where `config-flow.md` §4 kept final
   costs.

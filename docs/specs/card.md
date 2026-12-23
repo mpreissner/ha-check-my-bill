@@ -48,14 +48,14 @@ collection_key: energy_my_dashboard   # optional, follow_energy only
 
 ### Current cycle
 
-- Label, dates (`start` – `last_day`, an "est." tag when `estimated`) and the status pill.
+- Label, dates (`start` – `end`, the read dates; a picked range shows `last_day`; an "est." tag when `estimated`) and the status pill.
 - While `in_progress`: a progress bar, "Day N of M" and the days left.
 - With a tariff: the projected bill (`projected_cost.total`) as the main figure and the
   expected cost so far (`expected_cost.total`) beside it. Both are hidden when
   `has_tariff` is false.
-- Two bars compare HA (`metered`) with the utility (`utility`), on a shared scale. Below
-  100% utility coverage the utility bar shows the coverage %, and an open cycle adds the
-  note "utility data lags 1–2 days".
+- Two bars compare HA (`metered`) with the billed quantity (`bill.quantity`), on a shared
+  scale. The utility bar is drawn only when there is a bill, and is labelled "From your
+  bill". For a `billed` cycle only the utility bar is drawn.
 - When the export mode is not `none`, each bar is as long as the larger of import and
   export: the part where they cancel is faded, and the solid rest is the net, blue
   (`--energy-grid-consumption-color`) for net import and purple
@@ -73,9 +73,9 @@ row's state. Clicking a row (or Enter/Space on it) expands it:
   total, and "Utility billed" when `bill.cost` is known;
 - the HA/utility bars;
 - reconciliation: a scale with the expected utility band `low`–`high` kWh shaded and a
-  marker, in the status colour, at the utility's reading; the caption gives the band, the
+  marker, in the status colour, at the billed quantity; the caption gives the band, the
   tolerance and the deviation % when outside it. Under net metering the band and marker are
-  net. It is left out for `no_data` cycles.
+  net. It is left out when there is no band.
 
 On cards at least 480px wide, the breakdown and the reconciliation sit side by side
 (container query).
@@ -89,7 +89,8 @@ The pill is a tinted badge with a dot; the row dot uses the same colour.
 | ok | OK | `--success-color` |
 | warn | Check | `--warning-color` |
 | mismatch | Mismatch | `--error-color` |
-| no_data | No utility data | `--disabled-text-color` |
+| billed | Billed | `--info-color` |
+| no_data | Not compared | `--disabled-text-color` |
 | in_progress | In progress | `--info-color` |
 
 Numbers use `Intl.NumberFormat` with the user's language; costs use the `currency` from

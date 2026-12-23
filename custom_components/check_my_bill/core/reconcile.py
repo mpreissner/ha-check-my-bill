@@ -1,4 +1,4 @@
-"""Compare the utility's metered quantity against what HA measured.
+"""Compare the quantity on the utility's bill against what HA measured.
 
 A meter that nets export against import within sub-hourly intervals reads somewhere
 between HA's hourly-netted import and its gross import, so with export the check is a
@@ -12,7 +12,7 @@ from enum import StrEnum
 from .compute import CycleTotals
 from .tariff import ExportMode
 
-DEFAULT_TOLERANCE = 0.02
+DEFAULT_TOLERANCE = 0.03
 CALIBRATION_MAX_EXPORT = 0.01
 """A cycle with less export than this counts as export-free for the calibration ratio."""
 NET_MIN_BASIS = 50.0
@@ -21,13 +21,15 @@ does not get a near-zero band."""
 
 
 class Status(StrEnum):
-    """Outcome of comparing the utility quantity with HA's measurement."""
+    """Outcome of comparing the billed quantity with HA's measurement."""
 
     OK = "ok"
     WARN = "warn"
     MISMATCH = "mismatch"
     NO_DATA = "no_data"
     IN_PROGRESS = "in_progress"
+    BILLED = "billed"
+    """There is a bill, but HA's figure comes from the utility too, so nothing checks it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +53,7 @@ class Band:
 
 
 def band(totals: CycleTotals, mode: ExportMode, tolerance: float) -> Band:
-    """The range the utility's quantity should fall in."""
+    """The range the billed quantity should fall in."""
     export = totals.export or 0.0
     if mode is ExportMode.NET_METERING:
         center = totals.metered - export
@@ -59,6 +61,14 @@ def band(totals: CycleTotals, mode: ExportMode, tolerance: float) -> Band:
         return Band(center - margin, center + margin)
     low = totals.netted if totals.netted is not None else totals.metered
     return Band(low * (1 - tolerance), totals.metered * (1 + tolerance))
+
+
+def billed_value(billed: float | None) -> float | None:
+    """The bill's quantity if it can be compared.
+
+    How a utility prints a net-export month is unknown, so zero and below are not compared.
+    """
+    return billed if billed is not None and billed > 0 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,52 +87,53 @@ def reconcile(
     *,
     final: bool,
     tolerance: float = DEFAULT_TOLERANCE,
+    billed: float | None = None,
+    independent: bool = True,
 ) -> Reconciliation:
     """Classify a cycle.
 
-    ``final`` says the cycle has closed and its data should be complete. Incomplete data
-    in an open cycle is ``in_progress``; in a closed one it is ``no_data``. Incomplete
-    data never produces ``mismatch``.
+    The bill is the utility's only side of the comparison. ``final`` says the cycle has
+    closed: without a bill or complete data it is then ``no_data``, otherwise
+    ``in_progress``. Neither ever produces ``warn`` or ``mismatch``.
+
+    ``independent`` says HA's meter is not the utility's own data. When it is, there is
+    nothing to check the bill against.
     """
+    billed = billed_value(billed)
     if not 0 <= tolerance < 1:
         raise ValueError(f"tolerance must be in [0, 1), got {tolerance}")
-    if totals.utility is None:
-        return Reconciliation(Status.NO_DATA, None, None, None)
+    pending = Status.NO_DATA if final else Status.IN_PROGRESS
+    if billed is None:
+        return Reconciliation(pending, None, None, None)
+    if not independent:
+        return Reconciliation(Status.BILLED, None, billed, None)
 
     expected = band(totals, mode, tolerance)
     # Missing export hours count as zero, which inflates the netted low edge (and the
     # net-metering center), so export completeness matters in every mode.
-    complete = totals.coverage.imports == 1.0 and totals.coverage.utility == 1.0
+    complete = totals.coverage.imports == 1.0
     if totals.coverage.exports is not None:
         complete = complete and totals.coverage.exports == 1.0
-    value = totals.utility
-    if mode is ExportMode.NET_METERING:
-        # A utility statistic with no separate return statistic is taken to be net already.
-        value -= totals.utility_export or 0.0
-        if totals.coverage.utility_exports is not None:
-            complete = complete and totals.coverage.utility_exports == 1.0
     if not complete:
-        status = Status.NO_DATA if final else Status.IN_PROGRESS
-        return Reconciliation(status, expected, value, None)
+        return Reconciliation(pending, expected, billed, None)
 
-    if expected.contains(value):
+    if expected.contains(billed):
         status = Status.OK
-    elif band(totals, mode, min(2 * tolerance, 0.99)).contains(value):
+    elif band(totals, mode, min(2 * tolerance, 0.99)).contains(billed):
         status = Status.WARN
     else:
         status = Status.MISMATCH
-    return Reconciliation(status, expected, value, expected.deviation_pct(value))
+    return Reconciliation(status, expected, billed, expected.deviation_pct(billed))
 
 
-def calibration_ratio(totals: CycleTotals) -> float | None:
-    """utility quantity / HA quantity for an export-free cycle with complete data, else None.
+def calibration_ratio(totals: CycleTotals, billed: float | None) -> float | None:
+    """billed quantity / HA quantity for an export-free cycle with complete data, else None.
 
     A stable ratio away from 1.0 points at CT or meter calibration, not at the bill.
     """
-    if totals.utility is None or totals.metered <= 0:
-        return None
-    if totals.coverage.imports != 1.0 or totals.coverage.utility != 1.0:
+    billed = billed_value(billed)
+    if billed is None or totals.metered <= 0 or totals.coverage.imports != 1.0:
         return None
     if (totals.export or 0.0) > CALIBRATION_MAX_EXPORT:
         return None
-    return totals.utility / totals.metered
+    return billed / totals.metered

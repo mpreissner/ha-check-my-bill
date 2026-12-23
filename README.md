@@ -6,10 +6,13 @@ Check My Bill reads the meter statistics already set up on the Energy dashboard,
 you use the Opower integration, what your utility reports. For the current and past billing
 cycles it shows:
 
-- the usage your meter recorded next to the usage the utility reported, and whether they
+- the usage your meter recorded next to the usage the utility billed, and whether they
   agree within a tolerance;
 - what the bill should cost at your rates;
 - a projection of the current cycle's cost.
+
+Only the billed quantity is compared. Opower's hourly and daily reads can differ from the
+bill, so they are not used. A cycle with no bill yet is shown, but not judged.
 
 Check the numbers against a real bill before relying on them, and please report problems
 in [Issues](https://github.com/mpreissner/ha-check-my-bill/issues).
@@ -69,7 +72,9 @@ in a volume (ft³, m³, CCF) or therms.
   Setup reads the real unit from your account and lets you correct it.
 - **Comparison by day.** Gas is compared by whole day, because utilities report gas usage
   by day. The current cycle runs to the end of yesterday.
-- **Defaults.** Gas has no export, and its default tolerance is 5%.
+- **Defaults.** Gas has no export. The default tolerance is 3%, as for electric.
+- **Opower as the meter.** If the gas statistic you pick is Opower's own, there is nothing
+  independent to check the bill against. Cycles show as **Billed** and never warn.
 
 ## What you get
 

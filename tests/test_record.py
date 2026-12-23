@@ -24,20 +24,22 @@ TARIFF = Tariff(
 )
 
 
-def totals(utility: float | None = 300.0, utility_cov: float | None = 1.0) -> CycleTotals:
+BILL = BilledAmounts(quantity=300.0, cost=55.5)
+
+
+def totals(imports_cov: float = 1.0) -> CycleTotals:
     return CycleTotals(
         metered=305.0,
         export=2.0,
         netted=303.5,
-        utility=utility,
         utility_export=None,
-        coverage=Coverage(imports=1.0, exports=1.0, utility=utility_cov),
+        coverage=Coverage(imports=imports_cov, exports=1.0),
     )
 
 
 def test_closed_cycle_record() -> None:
     record = build_record(
-        CYCLE, totals(), source=Source.UTILITY, final=True, closed=True, tariff=TARIFF
+        CYCLE, totals(), source=Source.UTILITY, final=True, closed=True, tariff=TARIFF, bill=BILL
     )
     assert record.status is Status.OK
     assert record.cost_basis == "utility"
@@ -50,7 +52,7 @@ def test_closed_cycle_record() -> None:
 def test_open_cycle_prices_to_date_from_meter() -> None:
     record = build_record(
         CYCLE,
-        totals(utility=100.0, utility_cov=0.6),
+        totals(),
         source=Source.MANUAL,
         final=False,
         closed=False,
@@ -81,7 +83,7 @@ def test_cost_until_on_first_day_has_no_cost() -> None:
 
 def test_without_tariff_there_is_no_cost() -> None:
     record = build_record(
-        CYCLE, totals(), source=Source.BACKFILL, final=True, closed=True, tariff=None
+        CYCLE, totals(), source=Source.BACKFILL, final=True, closed=True, tariff=None, bill=BILL
     )
     assert record.cost is None
     assert record.status is Status.OK
@@ -99,7 +101,7 @@ def test_round_trip_through_json() -> None:
 def test_round_trip_no_data() -> None:
     record = build_record(
         CYCLE,
-        totals(utility=None, utility_cov=None),
+        totals(),
         source=Source.BACKFILL,
         final=True,
         closed=True,
@@ -110,8 +112,10 @@ def test_round_trip_no_data() -> None:
 
 
 def test_infinite_deviation_is_stored_as_null() -> None:
-    zero = CycleTotals(0.0, 0.0, 0.0, 5.0, None, Coverage(1.0, 1.0, 1.0))
-    record = build_record(CYCLE, zero, source=Source.UTILITY, final=True, closed=True, tariff=None)
+    zero = CycleTotals(0.0, 0.0, 0.0, None, Coverage(1.0, 1.0))
+    record = build_record(
+        CYCLE, zero, source=Source.UTILITY, final=True, closed=True, tariff=None, bill=BILL
+    )
     assert record.status is Status.MISMATCH
     assert record.to_dict()["deviation_pct"] is None
 
@@ -196,7 +200,7 @@ def test_totals_round_trip() -> None:
 
 def test_reprice_follows_tariff_and_tolerance() -> None:
     record = build_record(
-        CYCLE, totals(), source=Source.BACKFILL, final=True, closed=True, tariff=TARIFF
+        CYCLE, totals(), source=Source.BACKFILL, final=True, closed=True, tariff=TARIFF, bill=BILL
     )
     assert record.cost is not None
     dearer = Tariff(
@@ -208,10 +212,25 @@ def test_reprice_follows_tariff_and_tolerance() -> None:
     assert (repriced.source, repriced.final) == (Source.BACKFILL, True)
     assert reprice(record, tariff=TARIFF) == record
 
-    # 300 utility kWh against a 303.5-305 band: outside 0.1%, inside 2%.
+    # 300 billed against a 303.5-305 band: outside 0.1%, inside 3%.
     assert record.status is Status.OK
     assert reprice(record, tariff=TARIFF, tolerance=0.001).status is not Status.OK
     assert reprice(record, tariff=None).cost is None
+
+
+def test_reprice_of_a_dependent_meter_never_warns() -> None:
+    record = build_record(
+        CYCLE,
+        totals(),
+        source=Source.UTILITY,
+        final=True,
+        closed=True,
+        tariff=None,
+        bill=BilledAmounts(quantity=400.0, cost=55.5),
+    )
+    assert record.status is Status.MISMATCH
+    billed = reprice(record, tariff=None, independent=False)
+    assert (billed.status, billed.band, billed.calibration_ratio) == (Status.BILLED, None, None)
 
 
 def test_bill_round_trips_and_survives_reprice() -> None:
@@ -228,21 +247,32 @@ def test_bill_round_trips_and_survives_reprice() -> None:
     assert data["bill"] == {"quantity": 301.0, "cost": 55.5}
     assert CycleRecord.from_dict(data) == record
     assert reprice(record, tariff=None).bill == record.bill
+    assert record.utility_quantity == 301.0
 
     without = build_record(
         CYCLE, totals(), source=Source.USER, final=True, closed=True, tariff=None
     )
     assert without.to_dict()["bill"] is None
+    assert without.utility_quantity is None
     legacy = without.to_dict()
     del legacy["bill"]
     assert CycleRecord.from_dict(legacy) == without
+
+
+def test_stored_interval_reads_are_ignored() -> None:
+    record = build_record(
+        CYCLE, totals(), source=Source.UTILITY, final=True, closed=True, tariff=None, bill=BILL
+    )
+    old = record.to_dict()
+    old["utility"] = 999.0
+    old["coverage"] = {**old["coverage"], "utility": 1.0, "utility_export": None}
+    assert CycleRecord.from_dict(old) == record
 
 
 LEGACY_KEYS = {
     "metered_kwh": "metered",
     "export_kwh": "export",
     "netted_kwh": "netted",
-    "utility_kwh": "utility",
     "utility_export_kwh": "utility_export",
 }
 

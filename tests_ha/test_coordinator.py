@@ -134,7 +134,7 @@ async def test_manual_cycle_backfills_history(
     assert entry.state is ConfigEntryState.LOADED
 
     assert state(hass, entry, "cycle_start").state == "2026-11-03"
-    assert state(hass, entry, "cycle_end").state == "2026-12-02"
+    assert state(hass, entry, "cycle_end").state == "2026-12-03"
     assert state(hass, entry, "cycle_status").state == "in_progress"
     assert float(state(hass, entry, "cycle_import").state) == pytest.approx(7 * 24 + 12)
     assert state(hass, entry, "cycle_start").attributes["estimated_dates"] is True
@@ -146,12 +146,12 @@ async def test_manual_cycle_backfills_history(
     projected = float(state(hass, entry, "cycle_projected_cost").state)
     assert projected == pytest.approx(30 * 24 * 0.15 + 9, abs=0.5)
 
-    # Oct 3 - Nov 3 crosses the end of DST: 745 hours. Utility basis, 0.99 kWh/h.
+    # Oct 3 - Nov 3 crosses the end of DST: 745 hours. No bill, so priced on HA's meter.
     last = state(hass, entry, "last_cycle_expected_cost")
-    assert float(last.state) == pytest.approx(745 * 0.99 * 0.15 + 9, abs=0.01)
-    assert last.attributes["status"] == "ok"
+    assert float(last.state) == pytest.approx(745 * 0.15 + 9, abs=0.01)
+    assert last.attributes["status"] == "no_data"
     assert last.attributes["start"] == "2026-10-03"
-    assert last.attributes["end"] == "2026-11-02"
+    assert last.attributes["end"] == "2026-11-03"
 
     history = entry.runtime_data.data.history
     assert [r.start.isoformat() for r in history] == ["2026-10-03", "2026-09-03", "2026-08-03"]
@@ -201,7 +201,7 @@ async def test_utility_rollover_then_finalizes(
     assert closed.status == "no_data"
     assert state(hass, entry, "cycle_start").state == "2026-11-03"
 
-    # The utility's data catches up; three days after the cycle ends it is frozen.
+    # Three days after the cycle ends it is frozen. Interval reads are never compared.
     await seed_utility(hass, local(2026, 10, 31), local(2026, 11, 5))
     freezer.move_to(local(2026, 11, 6, 1))
     await coordinator.async_refresh()
@@ -209,8 +209,8 @@ async def test_utility_rollover_then_finalizes(
     closed = coordinator.data.last_closed
     assert closed is not None
     assert closed.final
-    assert closed.status == "ok"
-    assert closed.utility == pytest.approx(745 * UTILITY_PER_HOUR)
+    assert closed.status == "no_data"
+    assert closed.utility_quantity is None
 
 
 async def test_date_sensor_shift_is_not_a_cycle(

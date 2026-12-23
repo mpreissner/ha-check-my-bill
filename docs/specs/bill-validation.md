@@ -136,7 +136,7 @@ that date selection.
      UI.
 4. **Tariff step**: see §3.3. It can be skipped, in which case the integration validates
    kWh only.
-5. **Options flow:** edit everything above, plus the tariff, the tolerance (default 2%) and
+5. **Options flow:** edit everything above, plus the tariff, the tolerance (default 3%) and
    the export mode.
 
 The config flow stores **statistic IDs, not entity IDs**, where possible. Opower data
@@ -149,7 +149,7 @@ as a record when it closes.
 
 - **Current cycle:** `[start, end)` from the cycle sensors. Opower dates are local
   calendar dates, so `start` is local midnight on the start date and `end` is local
-  midnight on the day after the end date. In manual mode, the boundaries are derived from
+  midnight on the end (meter read) date. In manual mode, the boundaries are derived from
   `cycle_day`.
 - **Rollover detection:** watch the start-date sensor (state change), plus a daily time
   check for manual mode. When `start` advances, close the previous cycle by setting its end
@@ -235,11 +235,9 @@ Values per cycle:
 - `coverage`: the fraction of hours in the cycle spanned by each statistic's rows, from
   its first row in the cycle to its last. A gap between two rows is not missing data: the
   recorder's sums are cumulative, so the row after a gap carries the missed hours' energy.
-  When the utility statistic covers less than 100% of the hours (because of the lag), the
-  cycle is "in progress" and the utility figure is partial.
-- `expected_cost`: the tariff applied to the **cost basis kWh**:
-  1. `utility_kwh` when its coverage is 100%;
-  2. otherwise `metered_kwh` (labelled "estimate from HA meter").
+- `expected_cost`: the tariff applied to the **cost basis quantity**:
+  1. the billed quantity, when there is a bill;
+  2. otherwise HA's metered quantity (labelled "estimate from HA meter").
 
 Reading the data:
 
@@ -251,32 +249,28 @@ Reading the data:
 
 ### 3.5 Reconciliation
 
-The status for each cycle compares `utility_kwh` (the utility's metered figure) against
-the HA-measured band.
+The status for each cycle compares **the billed quantity** (`bill.quantity`, from Opower's
+bill reads) against the HA-measured band. The utility's hourly and daily reads are not
+used: they can differ from the bill.
 
 - **Expected band:**
   - `export_mode` is `none` or `separate_rate`:
-    `[netted_kwh × (1 − tol), metered_kwh × (1 + tol)]`.
+    `[netted × (1 − tol), metered × (1 + tol)]`.
   - `export_mode` is `net_metering`: `net ± tol × max(|net|, 50)`, where `net` is
-    `metered − export`. The value checked against it is `utility − utility_export` (a
-    utility statistic with no return statistic is taken to be net already). Both can be
-    negative in a net-export month. The floor of 50 units keeps the band usable when a month
-    nets out near zero. The return statistic must also have complete coverage.
-  - `tol` defaults to 2%.
+    `metered − export`. The billed quantity is already net. The floor of 50 units keeps the
+    band usable when a month nets out near zero.
+  - `tol` defaults to 3%.
 - **Status:**
-  - `ok`: the utility kWh is inside the band.
+  - `ok`: the billed quantity is inside the band.
   - `warn`: within 2 × tol of the band.
   - `mismatch`: further out than that.
-  - Incomplete data (import, export or utility coverage below 100%) gives `in_progress`
-    for an open cycle and `no_data` for a closed one, never `mismatch`. Missing export
-    hours would otherwise inflate the netted low edge.
-  - `no_data`: there is no utility statistic. Only the HA kWh and expected cost are shown.
-- **Why 2%:** the user's CTs are revenue grade, so measured and billed kWh should agree
-  closely. 2% is the starting default and can be changed in options.
-- **Calibration hint (display only):** in cycles with no export, show the ratio
-  `utility_kwh / metered_kwh`. A stable offset means a calibration difference between
-  the CTs and the meter, not a billing problem. With revenue-grade CTs it should stay well
-  under the tolerance; the ~1.9% seen in §2.3 is worth watching.
+  - `billed`: HA's own import statistic is the Opower one, so there is nothing independent
+    to check the bill against. Never a warning.
+  - `no_data` (closed) or `in_progress` (open): there is no bill above zero, or HA's import
+    or export data is incomplete. Never `mismatch`.
+- **Calibration hint (display only):** in cycles with no export, the ratio
+  `billed / metered`. A stable offset means a calibration difference between the CTs and
+  the meter, not a billing problem.
 
 ### 3.6 Entities, services, WebSocket API
 
@@ -289,7 +283,7 @@ All entities hang off one service-type device per entry.
 | `cycle_import` | kWh | `metered_kwh` of the current cycle, refreshed hourly |
 | `cycle_expected_cost` | $ (currency from `hass.config.currency`) | current cycle, to date |
 | `cycle_projected_cost` | $ | linear projection to the cycle end |
-| `cycle_status` | enum | ok/warn/mismatch/no_data/in_progress |
+| `cycle_status` | enum | ok/warn/mismatch/billed/no_data/in_progress |
 | `cycle_start`, `cycle_end` | date | the cycle in use, including when it comes from manual mode |
 | `last_cycle_expected_cost` | $ | last closed cycle, with attributes for kWh, utility kWh and status |
 
@@ -337,7 +331,7 @@ cycles: 6             # how many past cycles to list
 **Content**
 
 1. **Current cycle (to date):** the dates, days elapsed out of the total, HA kWh, the
-   utility kWh with coverage % and lag note, expected $ to date, projected $, and a status
+   billed quantity when there is one, expected $ to date, projected $, and a status
    pill.
 2. **Previous cycles table:** dates (marked "est." when backfilled), HA kWh, utility kWh,
    expected $, and status. Clicking a row expands a cost breakdown (supply, delivery,
@@ -439,7 +433,7 @@ CI (the existing workflow) runs ruff, `tests/`, `tests_ha/`, hassfest and HACS v
 | R1 | Private Energy collection API changes | isolated accessor; `cycles` mode never depends on it |
 | R2 | Opower renames stats or sensors after re-auth | repair issue plus a reconfigure step |
 | R3 | Backfilled cycle boundaries are wrong by days | marked "est.", editable, and the reconciliation band absorbs about 1 day |
-| R4 | Utility lag makes the current cycle look like a mismatch | coverage < 100% → `in_progress`, never `mismatch` |
+| R4 | Utility lag makes the current cycle look like a mismatch | only the billed quantity is compared; no bill, no judgement |
 | R5 | Tariff entry errors make expected $ wrong | the card shows the cost breakdown per line, so a bad rate is easy to spot; status is based on kWh only, never on $ |
 | R6 | Users with a utility other than Opower | manual cycle mode; the utility statistic can be any statistic |
 
@@ -475,4 +469,4 @@ CI (the existing workflow) runs ruff, `tests/`, `tests_ha/`, hassfest and HACS v
 | Q5 | Export compensation? | None. Zero-export with small uncompensated spill, so `export_mode: none` (user) |
 | Q6 | Backfill depth? | Up to 12 cycles, limited to the history actually available (user) |
 | Q7 | Bill entry in v1? | No. The integration is informational, not a bill tracker (user) |
-| Q8 | Default tolerance? | 2%. The CTs are revenue grade, so measured and billed values should agree closely (user) |
+| Q8 | Default tolerance? | 3%, and only the billed quantity is compared (user) |

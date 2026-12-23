@@ -35,8 +35,6 @@ class Coverage:
 
     imports: float
     exports: float | None = None
-    utility: float | None = None
-    utility_exports: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,9 +47,8 @@ class CycleTotals:
     """Grid export measured by HA, if an export statistic is configured."""
     netted: float | None
     """Sum of max(0, import - export) per hour. None when only daily data exists."""
-    utility: float | None
-    """Import as metered by the utility, if a utility statistic is configured."""
     utility_export: float | None
+    """Export the utility recorded; only used to notice that net metering has started."""
     coverage: Coverage
 
 
@@ -67,7 +64,6 @@ def compute_totals(
     slots: Sequence[datetime],
     imports: Series,
     exports: Series | None = None,
-    utility: Series | None = None,
     utility_exports: Series | None = None,
     *,
     hourly: bool = True,
@@ -97,30 +93,16 @@ def compute_totals(
             if slot in wanted
         )
 
-    utility_total: float | None = None
-    utility_cov: float | None = None
-    if utility is not None:
-        utility_total, n_utility = _sum(utility, slots)
-        utility_cov = ratio(n_utility)
-
     utility_export_total: float | None = None
-    utility_export_cov: float | None = None
     if utility_exports is not None:
-        utility_export_total, n_uexp = _sum(utility_exports, slots)
-        utility_export_cov = ratio(n_uexp)
+        utility_export_total, _ = _sum(utility_exports, slots)
 
     return CycleTotals(
         metered=metered,
         export=export_total,
         netted=netted,
-        utility=utility_total,
         utility_export=utility_export_total,
-        coverage=Coverage(
-            imports=ratio(n_import),
-            exports=export_cov,
-            utility=utility_cov,
-            utility_exports=utility_export_cov,
-        ),
+        coverage=Coverage(imports=ratio(n_import), exports=export_cov),
     )
 
 
@@ -131,17 +113,16 @@ class CostBasis:
     imports: float
     exports: float
     source: str
-    """``"utility"`` when the utility's figures are complete, otherwise ``"meter"``."""
+    """``"utility"`` for the billed quantity, otherwise ``"meter"``."""
 
 
-def cost_basis(totals: CycleTotals) -> CostBasis:
-    """Prefer complete utility figures; fall back to HA's meter as an estimate."""
-    if totals.utility is not None and totals.coverage.utility == 1.0:
-        if totals.utility_export is not None:
-            export = totals.utility_export
-        else:
-            export = totals.export or 0.0
-        return CostBasis(totals.utility, export, "utility")
+def cost_basis(totals: CycleTotals, billed: float | None = None, *, net: bool = False) -> CostBasis:
+    """Price the billed quantity when there is a bill; otherwise HA's meter, as an estimate.
+
+    ``net`` says ``billed`` is already import less export (net metering).
+    """
+    if billed is not None:
+        return CostBasis(billed, 0.0 if net else totals.export or 0.0, "utility")
     return CostBasis(totals.metered, totals.export or 0.0, "meter")
 
 

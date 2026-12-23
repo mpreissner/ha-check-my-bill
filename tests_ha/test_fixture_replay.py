@@ -112,42 +112,37 @@ async def test_replay_real_site(hass: HomeAssistant, freezer: FrozenDateTimeFact
     utc = datetime.fromisoformat
     local = lambda *a: datetime(*a, tzinfo=tz).astimezone(UTC)  # noqa: E731  UTC math spans DST
 
-    # The closed cycle is backfilled from the first day with data, priced on the utility's
-    # figures, and lands inside the band: the meter reads between HA's netted and gross
-    # import (spec §2.3). The HA gap on Sep 22 is carried by the next hour's change.
+    # The closed cycle is backfilled from the first day with data. There is no bill, so
+    # nothing is compared and HA's meter is priced. The HA gap on Sep 22 is carried by the
+    # next hour's change.
     (closed,) = data.history
     assert (closed.start.isoformat(), closed.end.isoformat()) == ("2026-09-19", "2026-10-19")
     assert closed.source == "backfill"
     assert closed.final
     first, last = local(2026, 9, 19), local(2026, 10, 19)
     assert closed.metered == pytest.approx(_total("sensor.test_grid_import", first, last))
-    assert closed.utility == pytest.approx(
-        _total("opower:test_elec_0000_energy_consumption", first, last)
-    )
     assert closed.coverage.imports == 1.0
     assert closed.netted is not None
-    assert closed.netted < closed.metered < closed.utility
-    assert closed.status == "ok"
-    assert closed.cost_basis == "utility"
+    assert closed.netted < closed.metered
+    assert closed.status == "no_data"
+    assert closed.cost_basis == "meter"
     assert closed.cost is not None
-    assert closed.cost.total == pytest.approx(closed.utility * 0.18 + 8.0)
+    assert closed.cost.total == pytest.approx(closed.metered * 0.18 + 8.0)
 
-    # The current cycle comes from the utility's dates, with Opower about two days behind.
+    # The current cycle comes from the utility's dates, from HA's meter.
     current = data.current
-    assert (current.start.isoformat(), current.end.isoformat()) == ("2026-10-19", "2026-11-20")
+    assert (current.start.isoformat(), current.end.isoformat()) == ("2026-10-19", "2026-11-19")
     assert not current.estimated
     now_hour = utc(FIXTURE["taken_at"])
     assert current.metered == pytest.approx(
         _total("sensor.test_grid_import", local(2026, 10, 19), now_hour)
     )
-    assert current.coverage.utility is not None
-    assert 0.9 < current.coverage.utility < 1.0
     assert current.status == "in_progress"
     assert current.cost_basis == "meter"
 
-    # The projection scales the metered kWh to the whole 32-day cycle.
+    # The projection scales the metered kWh to the whole 31-day cycle.
     elapsed = (now_hour - local(2026, 10, 19)).total_seconds() / 3600
-    whole = (local(2026, 11, 20) - local(2026, 10, 19)).total_seconds() / 3600
+    whole = (local(2026, 11, 19) - local(2026, 10, 19)).total_seconds() / 3600
     assert data.projected_cost is not None
     assert data.projected_cost.total == pytest.approx(
         current.metered * whole / elapsed * 0.18 + 8.0, rel=1e-6

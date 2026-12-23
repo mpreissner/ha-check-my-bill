@@ -56,9 +56,8 @@ def record(start: date, end: date, source: Source) -> CycleRecord:
         metered=1.0,
         export=None,
         netted=None,
-        utility=1.0,
         utility_export=None,
-        coverage=Coverage(imports=1.0, utility=1.0),
+        coverage=Coverage(imports=1.0),
     )
     return build_record(
         Cycle(start, end), totals, source=source, final=True, closed=True, tariff=None

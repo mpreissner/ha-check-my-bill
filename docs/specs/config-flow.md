@@ -79,7 +79,7 @@ found even when disabled.
    - The first version's `effective_from` is today. `Tariff.version_on` applies the first
      version to earlier days, so backfilled cycles are still priced.
    - The step creates the entry. Data goes to `entry.data`; `tariff`, `export_mode` and
-     `tolerance` (2.0) go to `entry.options`.
+     `tolerance` (3.0) go to `entry.options`.
 
 **Entry identity:**
 - `unique_id` is `utility_import_stat` when it is set, otherwise `import_stat`. A

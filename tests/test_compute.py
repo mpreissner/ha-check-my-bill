@@ -34,20 +34,20 @@ def test_netted_equals_gross_without_export_stat() -> None:
 
 
 def test_missing_slots_lower_coverage_and_outside_slots_ignored() -> None:
-    utility = {h(0): 1.0, h(1): 1.0, h(9): 50.0}
-    totals = compute_totals(SLOTS, dict.fromkeys(SLOTS, 1.0), utility=utility)
-    assert totals.utility == 2.0
-    assert totals.coverage.utility == 0.5
+    reads = {h(0): 1.0, h(1): 1.0, h(9): 50.0}
+    totals = compute_totals(SLOTS, dict.fromkeys(SLOTS, 1.0), exports=reads)
+    assert totals.export == 2.0
+    assert totals.coverage.exports == 0.5
     assert totals.coverage.imports == 1.0
 
 
 def test_interior_gap_keeps_full_coverage() -> None:
     # The recorder folds a missed hour's energy into the next row's change.
     imports = {h(0): 1.0, h(2): 2.0, h(3): 1.0}
-    totals = compute_totals(SLOTS, imports, utility={h(1): 1.0, h(2): 1.0})
+    totals = compute_totals(SLOTS, imports, exports={h(1): 1.0, h(2): 1.0})
     assert totals.metered == 4.0
     assert totals.coverage.imports == 1.0
-    assert totals.coverage.utility == 0.5  # leading and trailing gaps are missing data
+    assert totals.coverage.exports == 0.5  # leading and trailing gaps are missing data
 
 
 def test_daily_data_has_no_netted_value() -> None:
@@ -64,27 +64,24 @@ def test_empty_period() -> None:
     assert totals.coverage.imports == 0.0
 
 
-def totals(utility_cov: float | None, utility_export: float | None = None) -> CycleTotals:
-    return CycleTotals(
-        metered=100.0,
-        export=5.0,
-        netted=97.0,
-        utility=None if utility_cov is None else 99.0,
-        utility_export=utility_export,
-        coverage=Coverage(imports=1.0, exports=1.0, utility=utility_cov),
-    )
+TOTALS = CycleTotals(
+    metered=100.0,
+    export=5.0,
+    netted=97.0,
+    utility_export=None,
+    coverage=Coverage(imports=1.0, exports=1.0),
+)
 
 
-def test_cost_basis_prefers_complete_utility() -> None:
-    basis = cost_basis(totals(1.0))
+def test_cost_basis_prefers_the_bill() -> None:
+    basis = cost_basis(TOTALS, 99.0)
     assert (basis.imports, basis.exports, basis.source) == (99.0, 5.0, "utility")
-    assert cost_basis(totals(1.0, utility_export=0.0)).exports == 0.0
+    assert cost_basis(TOTALS, 99.0, net=True).exports == 0.0
 
 
 def test_cost_basis_falls_back_to_meter() -> None:
-    assert cost_basis(totals(0.9)).source == "meter"
-    basis = cost_basis(totals(None))
-    assert (basis.imports, basis.source) == (100.0, "meter")
+    basis = cost_basis(TOTALS)
+    assert (basis.imports, basis.exports, basis.source) == (100.0, 5.0, "meter")
 
 
 def test_project() -> None:
