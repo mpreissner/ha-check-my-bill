@@ -2,7 +2,8 @@
 
 A meter that nets export against import within sub-hourly intervals reads somewhere
 between HA's hourly-netted import and its gross import, so with export the check is a
-band rather than a point. See docs/specs/bill-validation.md §3.5.
+band rather than a point. With net metering the utility bills import minus export, so both
+sides are compared net, and either can be negative. See docs/specs/bill-validation.md §3.5.
 """
 
 from dataclasses import dataclass
@@ -14,6 +15,9 @@ from .tariff import ExportMode
 DEFAULT_TOLERANCE = 0.02
 CALIBRATION_MAX_EXPORT = 0.01
 """A cycle with less export than this counts as export-free for the calibration ratio."""
+NET_MIN_BASIS = 50.0
+"""The smallest net quantity the tolerance is applied to, so a month that nets out near zero
+does not get a near-zero band."""
 
 
 class Status(StrEnum):
@@ -40,9 +44,9 @@ class Band:
     def deviation_pct(self, value: float) -> float:
         """Signed % distance from the nearest edge; zero inside the band."""
         if value < self.low:
-            return (value - self.low) / self.low * 100 if self.low else float("-inf")
+            return (value - self.low) / abs(self.low) * 100 if self.low else float("-inf")
         if value > self.high:
-            return (value - self.high) / self.high * 100 if self.high else float("inf")
+            return (value - self.high) / abs(self.high) * 100 if self.high else float("inf")
         return 0.0
 
 
@@ -50,8 +54,9 @@ def band(totals: CycleTotals, mode: ExportMode, tolerance: float) -> Band:
     """The range the utility's quantity should fall in."""
     export = totals.export or 0.0
     if mode is ExportMode.NET_METERING:
-        center = max(0.0, totals.metered - export)
-        return Band(center * (1 - tolerance), center * (1 + tolerance))
+        center = totals.metered - export
+        margin = max(abs(center), NET_MIN_BASIS) * tolerance
+        return Band(center - margin, center + margin)
     low = totals.netted if totals.netted is not None else totals.metered
     return Band(low * (1 - tolerance), totals.metered * (1 + tolerance))
 
@@ -90,11 +95,16 @@ def reconcile(
     complete = totals.coverage.imports == 1.0 and totals.coverage.utility == 1.0
     if totals.coverage.exports is not None:
         complete = complete and totals.coverage.exports == 1.0
+    value = totals.utility
+    if mode is ExportMode.NET_METERING:
+        # A utility statistic with no separate return statistic is taken to be net already.
+        value -= totals.utility_export or 0.0
+        if totals.coverage.utility_exports is not None:
+            complete = complete and totals.coverage.utility_exports == 1.0
     if not complete:
         status = Status.NO_DATA if final else Status.IN_PROGRESS
-        return Reconciliation(status, expected, totals.utility, None)
+        return Reconciliation(status, expected, value, None)
 
-    value = totals.utility
     if expected.contains(value):
         status = Status.OK
     elif band(totals, mode, min(2 * tolerance, 0.99)).contains(value):

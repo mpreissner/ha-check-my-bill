@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from core.compute import Coverage, CycleTotals
@@ -11,6 +11,8 @@ from core.record import (
     Source,
     build_record,
     closed_by_rollover,
+    continue_from,
+    is_date_correction,
     reprice,
     upgrade_record_dict,
 )
@@ -130,6 +132,54 @@ def test_no_rollover() -> None:
     current = Cycle(date(2026, 11, 2), date(2026, 12, 2))
     assert closed_by_rollover(None, current) is None
     assert closed_by_rollover(current, current) is None
+
+
+@pytest.mark.parametrize(
+    ("days", "source", "bill", "expected"),
+    [
+        (1, Source.UTILITY, None, True),
+        (30, Source.UTILITY, None, False),
+        (1, Source.USER, None, False),
+        (1, Source.UTILITY, BilledAmounts(1.0, 1.0), False),
+    ],
+)
+def test_is_date_correction(
+    days: int, source: Source, bill: BilledAmounts | None, expected: bool
+) -> None:
+    start = date(2026, 12, 17)
+    record = build_record(
+        Cycle(start, start + timedelta(days=days)),
+        totals(),
+        source=source,
+        final=True,
+        closed=True,
+        tariff=None,
+        bill=bill,
+    )
+    assert is_date_correction(record) is expected
+
+
+@pytest.mark.parametrize(
+    ("sensor_start", "start"),
+    [
+        (date(2026, 11, 3), date(2026, 11, 2)),
+        (date(2026, 11, 2), date(2026, 11, 2)),
+        (date(2026, 11, 9), date(2026, 11, 9)),
+        (date(2026, 11, 1), date(2026, 11, 1)),
+    ],
+)
+def test_continue_from_newest_cycle(sensor_start: date, start: date) -> None:
+    newest = build_record(
+        Cycle(date(2026, 10, 3), date(2026, 11, 2)),
+        totals(),
+        source=Source.UTILITY,
+        final=True,
+        closed=True,
+        tariff=None,
+    )
+    end = date(2026, 12, 2)
+    assert continue_from(Cycle(sensor_start, end), newest) == Cycle(start, end)
+    assert continue_from(Cycle(sensor_start, end), None) == Cycle(sensor_start, end)
 
 
 def test_user_dates_are_not_estimated() -> None:

@@ -53,24 +53,29 @@ collection_key: energy_my_dashboard   # optional, follow_energy only
 - With a tariff: the projected bill (`projected_cost.total`) as the main figure and the
   expected cost so far (`expected_cost.total`) beside it. Both are hidden when
   `has_tariff` is false.
-- Two bars compare HA kWh (`metered_kwh`) with utility kWh (`utility_kwh`), scaled to the
-  larger. Below 100% utility coverage the utility bar shows the coverage %, and an open
-  cycle adds the note "utility data lags 1–2 days".
+- Two bars compare HA (`metered`) with the utility (`utility`), on a shared scale. Below
+  100% utility coverage the utility bar shows the coverage %, and an open cycle adds the
+  note "utility data lags 1–2 days".
+- When the export mode is not `none`, each bar is as long as the larger of import and
+  export: the part where they cancel is faded, and the solid rest is the net, blue
+  (`--energy-grid-consumption-color`) for net import and purple
+  (`--energy-grid-return-color`) for net export. Import and export are written under the
+  bar, so colour is not the only cue. Under net metering the bar's figure is the net.
 
 ### Previous cycles
 
 A list, newest first, `cycles` rows. Each row has a status dot, the dates (with "est."),
-a line with the status label and both kWh totals, and, with a tariff, the expected cost
+a line with the status label and both totals (net under net metering), and, with a tariff, the expected cost
 with the utility's billed cost (`bill.cost`) under it when known. A chevron shows the
 row's state. Clicking a row (or Enter/Space on it) expands it:
 
 - cost breakdown: supply, delivery, riders, fixed, tax, export credit (when nonzero),
   total, and "Utility billed" when `bill.cost` is known;
-- the HA/utility kWh bars;
+- the HA/utility bars;
 - reconciliation: a scale with the expected utility band `low`–`high` kWh shaded and a
   marker, in the status colour, at the utility's reading; the caption gives the band, the
-  tolerance and the deviation % when outside it;
-- export kWh (HA and utility) when the export mode is not `none`.
+  tolerance and the deviation % when outside it. Under net metering the band and marker are
+  net. It is left out for `no_data` cycles.
 
 On cards at least 480px wide, the breakdown and the reconciliation sit side by side
 (container query).

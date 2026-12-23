@@ -316,6 +316,30 @@ def rescale(record: CycleRecord, factor: float) -> CycleRecord:
     )
 
 
+MIN_CYCLE_DAYS = 20
+"""The utility's date sensors can shift by a day or so after a bill; a "cycle" shorter than
+this is such a correction, not a billing period."""
+
+
+def is_date_correction(record: CycleRecord) -> bool:
+    """Whether a stored record came from a shift in the date sensors, not from a bill."""
+    return (
+        record.source is Source.UTILITY
+        and record.bill is None
+        and record.cycle.days < MIN_CYCLE_DAYS
+    )
+
+
+def continue_from(current: Cycle, newest: CycleRecord | None, max_gap_days: int = 3) -> Cycle:
+    """``current`` starting where the newest closed cycle ended, if it starts just after it.
+
+    Billing periods are contiguous, so a gap of a few days is the start-date sensor moving.
+    """
+    if newest is None or not 0 < (current.start - newest.end).days <= max_gap_days:
+        return current
+    return Cycle(newest.end, current.end)
+
+
 def closed_by_rollover(
     previous: Cycle | None, current: Cycle, max_gap_days: int = 7
 ) -> Cycle | None:

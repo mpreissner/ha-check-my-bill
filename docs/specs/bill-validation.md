@@ -155,6 +155,10 @@ as a record when it closes.
   check for manual mode. When `start` advances, close the previous cycle by setting its end
   to the new start and computing its record (§3.4). The record is computed again on each of
   the next **3 days**, and then frozen, because Opower data lags about 2 days.
+- **Date corrections:** the utility's sensors can move by a day or so after a bill. A
+  utility-dated "cycle" shorter than 20 days is never recorded (and one already stored,
+  with no bill, is dropped on load). A current start 1–3 days after the newest closed
+  cycle's end is moved back to that end, since billing periods are contiguous.
 - **Store:** `homeassistant.helpers.storage.Store`, key `check_my_bill.<entry_id>`,
   version 1:
   ```json
@@ -253,7 +257,11 @@ the HA-measured band.
 - **Expected band:**
   - `export_mode` is `none` or `separate_rate`:
     `[netted_kwh × (1 − tol), metered_kwh × (1 + tol)]`.
-  - `export_mode` is `net_metering`: `(metered − export) × (1 ± tol)`.
+  - `export_mode` is `net_metering`: `net ± tol × max(|net|, 50)`, where `net` is
+    `metered − export`. The value checked against it is `utility − utility_export` (a
+    utility statistic with no return statistic is taken to be net already). Both can be
+    negative in a net-export month. The floor of 50 units keeps the band usable when a month
+    nets out near zero. The return statistic must also have complete coverage.
   - `tol` defaults to 2%.
 - **Status:**
   - `ok`: the utility kWh is inside the band.

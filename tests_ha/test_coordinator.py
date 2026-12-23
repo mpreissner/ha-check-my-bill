@@ -213,6 +213,30 @@ async def test_utility_rollover_then_finalizes(
     assert closed.utility == pytest.approx(745 * UTILITY_PER_HOUR)
 
 
+async def test_date_sensor_shift_is_not_a_cycle(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(local(2026, 11, 3, 12, 30))
+    hass.states.async_set(START_ENTITY, "2026-11-03")
+    hass.states.async_set(END_ENTITY, "2026-12-02")
+    await seed_import(hass, ORIGIN, local(2026, 11, 5))
+    entry = await setup_entry(
+        hass, {CONF_CYCLE_START_ENTITY: START_ENTITY, CONF_CYCLE_END_ENTITY: END_ENTITY}
+    )
+    coordinator = entry.runtime_data
+    before = [r.start for r in coordinator.data.history]
+
+    # A day after the bill, the utility nudges the new cycle's start.
+    freezer.move_to(local(2026, 11, 4, 10))
+    hass.states.async_set(START_ENTITY, "2026-11-04")
+    await hass.async_block_till_done()
+    await coordinator.async_refresh()
+
+    assert [r.start for r in coordinator.data.history] == before
+    # It still starts where the last closed cycle ended.
+    assert coordinator.data.current.start.isoformat() == "2026-11-03"
+
+
 async def test_setup_retries_without_a_cycle(hass: HomeAssistant) -> None:
     entry = await setup_entry(
         hass, {CONF_CYCLE_START_ENTITY: START_ENTITY, CONF_CYCLE_END_ENTITY: END_ENTITY}
