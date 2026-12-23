@@ -118,14 +118,13 @@ async def test_therms_from_cubic_feet_and_utility_therms(hass: HomeAssistant) ->
     assert cycle_import.attributes["unit_of_measurement"] == "thm"
     assert cycle_import.attributes["device_class"] == "energy"
 
-    # The daily utility rows cover the closed cycle in full.
+    # The utility's daily rows are not compared; without a bill the meter is priced.
     last = coordinator.data.last_closed
     assert last is not None
-    assert last.status == "ok"
+    assert last.status == "no_data"
     assert last.metered == pytest.approx(LAST_CYCLE_HOURS * 0.1, rel=1e-6)
-    assert last.utility == pytest.approx(LAST_CYCLE_HOURS * THM_PER_HOUR, rel=1e-6)
     expected = state(hass, entry, "last_cycle_expected_cost")
-    assert float(expected.state) == pytest.approx(LAST_CYCLE_HOURS * THM_PER_HOUR + 15, abs=0.01)
+    assert float(expected.state) == pytest.approx(LAST_CYCLE_HOURS * 0.1 + 15, abs=0.01)
 
 
 @pytest.mark.usefixtures("seeded")
@@ -138,7 +137,7 @@ async def test_billed_by_volume(hass: HomeAssistant) -> None:
 
     last = entry.runtime_data.data.last_closed
     assert last is not None
-    assert last.utility == pytest.approx(LAST_CYCLE_HOURS * THM_PER_HOUR, rel=1e-6)
+    assert last.metered == pytest.approx(LAST_CYCLE_HOURS * 0.1, rel=1e-6)
 
 
 @pytest.mark.usefixtures("seeded")
@@ -155,7 +154,6 @@ async def test_changing_the_billing_unit_converts_history(hass: HomeAssistant) -
     assert [r.start for r in after] == [r.start for r in before]
     for old, new in zip(before, after, strict=True):
         assert new.metered == pytest.approx(old.metered * M3_PER_THM, rel=1e-6)
-        assert new.utility == pytest.approx(old.utility * M3_PER_THM, rel=1e-6)
 
 
 async def test_entry_without_a_meter_is_electric(

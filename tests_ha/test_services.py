@@ -37,6 +37,7 @@ from .test_coordinator import (
     setup_entry,
     state,
 )
+from .test_opower_bills import FakeApi, Read, add_opower
 
 
 async def _backfilled(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> MockConfigEntry:
@@ -78,13 +79,14 @@ async def test_set_cycle_dates_moves_a_backfilled_cycle(
     assert not edited.estimated
     cycle_hours = len(hours(local(2026, 10, 5), local(2026, 11, 3)))
     assert edited.metered == pytest.approx(cycle_hours)
-    assert edited.utility == pytest.approx(cycle_hours * UTILITY_PER_HOUR)
+    assert edited.bill is None
+    assert edited.status == "no_data"
     assert _starts(entry) == ["2026-10-05", "2026-09-03", "2026-08-03"]
 
     last = state(hass, entry, "last_cycle_expected_cost")
     assert last.attributes["start"] == "2026-10-05"
     assert last.attributes["end"] == "2026-11-03"
-    assert float(last.state) == pytest.approx(cycle_hours * UTILITY_PER_HOUR * 0.15 + 9, abs=0.01)
+    assert float(last.state) == pytest.approx(cycle_hours * 0.15 + 9, abs=0.01)
 
     stored = hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["cycles"][0]
     assert (stored["start"], stored["end"], stored["source"]) == (
@@ -169,23 +171,23 @@ async def test_recompute_reads_late_statistics(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     freezer.move_to(local(2026, 11, 10, 12, 30))
-    await seed_import(hass, ORIGIN, local(2026, 11, 10, 12))
+    await seed_import(hass, ORIGIN, local(2026, 10, 20))
     entry = await setup_entry(hass, {CONF_CYCLE_DAY: 3})
-    assert all(r.final and r.status == "no_data" for r in entry.runtime_data.data.history)
+    newest = entry.runtime_data.data.history[0]
+    assert newest.final
+    assert newest.coverage.imports < 1
 
-    # The utility imports its history after the records became final.
-    await seed_utility(hass, ORIGIN, local(2026, 11, 8))
+    # The rest of the history arrives after the records became final.
+    await seed_import(hass, ORIGIN, local(2026, 11, 10, 12))
     await entry.runtime_data.async_refresh()
-    assert all(r.status == "no_data" for r in entry.runtime_data.data.history)
+    assert entry.runtime_data.data.history[0].metered == newest.metered
 
     await _call(hass, "recompute", {"cycle_start": "2026-10-03"})
-    newest, *older = entry.runtime_data.data.history
-    assert newest.status == "ok"
-    assert newest.utility == pytest.approx(745 * UTILITY_PER_HOUR)  # DST ends Nov 1
-    assert all(r.status == "no_data" for r in older)
+    assert entry.runtime_data.data.history[0].metered == pytest.approx(745)  # DST ends Nov 1
+    assert entry.runtime_data.data.history[0].coverage.imports == 1.0
 
     await _call(hass, "recompute", {})
-    assert all(r.status == "ok" for r in entry.runtime_data.data.history)
+    assert all(r.coverage.imports == 1.0 for r in entry.runtime_data.data.history)
 
     with pytest.raises(ServiceValidationError) as err:
         await _call(hass, "recompute", {"cycle_start": "2026-10-04"})
@@ -195,9 +197,11 @@ async def test_recompute_reads_late_statistics(
 async def test_options_change_reprices_history(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
+    billed = 745 * UTILITY_PER_HOUR
+    add_opower(hass, FakeApi([Read(local(2026, 10, 3), local(2026, 11, 3), billed, 100.0)]))
     entry = await _backfilled(hass, freezer)
     before = entry.runtime_data.data.history[0]
-    assert before.status == "ok"  # 1% apart, within the default 5%
+    assert before.status == "ok"  # 1% apart, within the default 3%
     assert before.cost is not None
 
     doubled = [{**TARIFF[0], "supply": 0.25}]
@@ -211,9 +215,8 @@ async def test_options_change_reprices_history(
     assert after.metered == before.metered
     assert after.status != "ok"
     assert after.cost is not None
-    kwh = 745 * UTILITY_PER_HOUR
-    assert after.cost.total == pytest.approx(kwh * 0.30 + 9, abs=0.01)
-    assert before.cost.total == pytest.approx(kwh * 0.15 + 9, abs=0.01)
+    assert after.cost.total == pytest.approx(billed * 0.30 + 9, abs=0.01)
+    assert before.cost.total == pytest.approx(billed * 0.15 + 9, abs=0.01)
 
 
 async def test_store_from_earlier_beta_is_migrated(
@@ -252,7 +255,6 @@ async def test_store_from_earlier_beta_is_migrated(
     history = entry.runtime_data.data.history
     assert _starts(entry) == ["2026-10-03", "2026-09-03", "2026-08-03"]
     assert history[0].metered == 123.0
-    assert history[0].utility is not None
     assert history[0].cost is not None
 
     await entry.runtime_data.async_refresh()

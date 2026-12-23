@@ -203,7 +203,8 @@
           "warn": "Warning",
           "mismatch": "Mismatch",
           "no_data": "No data",
-          "in_progress": "In progress"
+          "in_progress": "In progress",
+          "billed": "Billed"
         }
       },
       "cycle_start": {

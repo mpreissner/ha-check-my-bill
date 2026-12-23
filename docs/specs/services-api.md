@@ -88,7 +88,7 @@ the error code `not_found`.
 {
   "currency": "USD",
   "export_mode": "none",
-  "tolerance_pct": 2.0,
+  "tolerance_pct": 3.0,
   "has_tariff": true,
   "current": { "...record...": "", "projected_cost": { "...cost...": "" } },
   "cycles": [ { "...record...": "" } ]

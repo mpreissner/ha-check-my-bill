@@ -118,7 +118,6 @@ def _totals(ids: StatIds, slots: list[datetime], changes: Changes, *, hourly: bo
         slots,
         changes.get(ids.imports, {}),
         series(ids.exports),
-        series(ids.utility),
         series(ids.utility_exports),
         hourly=hourly,
     )
@@ -126,9 +125,7 @@ def _totals(ids: StatIds, slots: list[datetime], changes: Changes, *, hourly: bo
 
 def _min_coverage(totals: CycleTotals) -> float:
     cov = totals.coverage
-    return min(
-        c for c in (cov.imports, cov.exports, cov.utility, cov.utility_exports) if c is not None
-    )
+    return min(c for c in (cov.imports, cov.exports) if c is not None)
 
 
 HOURLY_ENOUGH = 0.98
@@ -154,12 +151,14 @@ async def cycle_totals(
     hour's change carries their energy anyway) do not trigger the fallback.
     """
     start, end = cycle.local_bounds(tz)
+    # The utility's consumption statistic is not read: its side of a cycle is the bill.
+    wanted = {s for s in (ids.imports, ids.exports, ids.utility_exports) if s}
     closed = until is None or until >= end
     if until is not None and not closed:
         end = max(start, until)
 
     async def daily_totals() -> CycleTotals:
-        changes = await fetch_changes(hass, ids.configured(), start, end, "day", ids.scale)
+        changes = await fetch_changes(hass, wanted, start, end, "day", ids.scale)
         return _totals(ids, day_starts(start, end), changes, hourly=False)
 
     if daily_only:
@@ -169,7 +168,7 @@ async def cycle_totals(
     hourly = _totals(
         ids,
         slots,
-        await fetch_changes(hass, ids.configured(), start, end, "hour", ids.scale),
+        await fetch_changes(hass, wanted, start, end, "hour", ids.scale),
         hourly=True,
     )
     if not closed or not slots or _min_coverage(hourly) >= HOURLY_ENOUGH:

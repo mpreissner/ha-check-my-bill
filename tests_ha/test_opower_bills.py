@@ -15,10 +15,15 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
 )
 
-from custom_components.check_my_bill.const import CONF_CYCLE_DAY, DOMAIN
+from custom_components.check_my_bill.const import (
+    CONF_CYCLE_DAY,
+    CONF_IMPORT_STAT,
+    DOMAIN,
+)
 
 from .test_coordinator import (
     ORIGIN,
+    UTILITY,
     UTILITY_PER_HOUR,
     hours,
     local,
@@ -108,7 +113,8 @@ async def test_bills_replace_backfilled_cycles(
     assert (newest.bill.quantity, newest.bill.cost) == (640.0, 101.25)
     cycle_hours = len(hours(local(2026, 10, 6), local(2026, 11, 3)))
     assert newest.metered == pytest.approx(cycle_hours)
-    assert newest.utility == pytest.approx(cycle_hours * UTILITY_PER_HOUR)
+    assert newest.utility_quantity == 640.0
+    assert newest.cost_basis == "utility"
 
     stored = hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["cycles"][0]
     assert stored["bill"] == {"quantity": 640.0, "cost": 101.25}
@@ -177,12 +183,25 @@ async def test_a_bill_for_a_stored_cycle_is_reconciled(
     api = FakeApi(RuntimeError("not yet"))
     add_opower(hass, api)
     entry = await setup_entry(hass, {CONF_CYCLE_DAY: 3})
-    assert entry.runtime_data.data.history[0].status == "ok"
+    assert entry.runtime_data.data.history[0].status == "no_data"
 
-    # Same dates as the stored record, but billed at twice the reads.
+    # Same dates as the stored record, but billed at twice what HA measured.
     billed = 2 * 745 * UTILITY_PER_HOUR
     api.reads = [Read(local(2026, 10, 3), local(2026, 11, 3), billed, 100.0)]
     await _later(hass, freezer, entry, timedelta(hours=1))
     newest = entry.runtime_data.data.history[0]
     assert (newest.source, newest.bill and newest.bill.quantity) == ("utility", billed)
     assert newest.status == "mismatch"
+
+
+async def test_a_meter_that_is_the_utility_statistic_never_warns(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await _seed(hass, freezer)
+    add_opower(hass, FakeApi(BILLS))
+    entry = await setup_entry(hass, {CONF_IMPORT_STAT: UTILITY, CONF_CYCLE_DAY: 3})
+
+    assert not entry.runtime_data.independent_meter
+    history = entry.runtime_data.data.history
+    assert [r.status for r in history] == ["billed"] * 3
+    assert all(r.band is None and r.deviation_pct is None for r in history)

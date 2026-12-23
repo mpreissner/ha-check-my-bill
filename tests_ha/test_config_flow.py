@@ -268,7 +268,7 @@ async def test_opower_with_disabled_date_sensors(
     }
     options = result["options"]
     assert options[CONF_EXPORT_MODE] == "net_metering"
-    assert options[CONF_TOLERANCE] == 5.0
+    assert options[CONF_TOLERANCE] == 3.0
     (version,) = options[CONF_TARIFF]
     assert version["effective_from"] == TODAY.isoformat()
     assert (version["supply"], version["delivery"], version["fixed_monthly"]) == (0.11, 0.07, 8.0)
@@ -589,7 +589,7 @@ async def test_gas_without_opower(hass: HomeAssistant) -> None:
         CONF_CYCLE_DAY: 3,
     }
     assert result["options"][CONF_EXPORT_MODE] == "none"
-    assert result["options"][CONF_TOLERANCE] == 5.0
+    assert result["options"][CONF_TOLERANCE] == 3.0
 
 
 async def test_gas_opower_account_and_forecast_unit(hass: HomeAssistant) -> None:

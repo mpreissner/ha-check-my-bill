@@ -121,6 +121,8 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         self.tariff = tariff_from_options(options.get(CONF_TARIFF), self.export_mode)
         default_tolerance = DEFAULT_GAS_TOLERANCE_PCT if gas else DEFAULT_TOLERANCE_PCT
         self.tolerance = float(options.get(CONF_TOLERANCE, default_tolerance)) / 100
+        self.independent_meter = not self.ids.imports.startswith("opower:")
+        """False when HA's own figure is the utility's data, so it cannot check the bill."""
         self.daily_only = gas
         """Gas is compared by day (docs/specs/gas.md §4)."""
         self.store = CycleStore(hass, entry.entry_id)
@@ -179,6 +181,7 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             export_mode=self.export_mode,
             tolerance=self.tolerance,
             bill=bill,
+            independent=self.independent_meter,
         )
 
     async def _backfill(self, state: StoredState, current: Cycle, now: datetime) -> None:
@@ -383,6 +386,7 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             export_mode=self.export_mode,
             tolerance=self.tolerance,
             cost_until=cost_until,
+            independent=self.independent_meter,
         )
         if self.tariff is None:
             return record, None
@@ -408,7 +412,11 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
 
     def _reprice(self, record: CycleRecord) -> CycleRecord:
         return reprice(
-            record, tariff=self.tariff, export_mode=self.export_mode, tolerance=self.tolerance
+            record,
+            tariff=self.tariff,
+            export_mode=self.export_mode,
+            tolerance=self.tolerance,
+            independent=self.independent_meter,
         )
 
     def _loaded_state(self) -> StoredState:
@@ -477,6 +485,9 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         totals = await cycle_totals(
             self.hass, self.ids, cycle, tz, until, daily_only=self.daily_only
         )
+        # A range that is exactly a billed period is compared with that bill.
+        history = () if self._state is None else self._state.cycles
+        bill = next((r.bill for r in history if r.cycle == cycle), None)
         return build_record(
             cycle,
             totals,
@@ -487,4 +498,6 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             export_mode=self.export_mode,
             tolerance=self.tolerance,
             cost_until=None if closed else now.date() + timedelta(days=1),
+            bill=bill,
+            independent=self.independent_meter,
         )

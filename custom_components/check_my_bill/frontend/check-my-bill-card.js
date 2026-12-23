@@ -20,7 +20,8 @@ const STATUS = {
   ok: ["OK", "var(--success-color, #43a047)"],
   warn: ["Check", "var(--warning-color, #ffa600)"],
   mismatch: ["Mismatch", "var(--error-color, #db4437)"],
-  no_data: ["No utility data", "var(--disabled-text-color, #9e9e9e)"],
+  no_data: ["Not compared", "var(--disabled-text-color, #9e9e9e)"],
+  billed: ["Billed", "var(--info-color, #039be5)"],
   in_progress: ["In progress", "var(--info-color, #039be5)"],
 };
 
@@ -363,85 +364,66 @@ class CheckMyBillCard extends HTMLElement {
     return this._netting ? imported - (exported ?? 0) : imported;
   }
 
-  /** The quantity on the utility's bill, when it can stand in for the meter reads. */
+  /** The quantity on the utility's bill, when it can be compared. */
   _billed(record) {
     const quantity = record.bill?.quantity;
     return quantity != null && quantity > 0 ? quantity : null;
   }
 
-  /** The utility's side of the comparison: the bill, else the meter reads. */
-  _utility(record) {
-    return this._billed(record) ?? this._billable(record.utility, record.utility_export);
-  }
-
   /**
-   * Two horizontal bars comparing Home Assistant's meter with the utility's.
+   * Horizontal bars comparing Home Assistant's meter with the utility's bill.
    *
-   * With export, a bar is as long as the larger of import and export. The part where they
-   * cancel is faded; the solid rest is the net, blue for import and purple for export.
+   * With export, the meter's bar is as long as the larger of import and export. The part
+   * where they cancel is faded; the solid rest is the net, blue for import and purple for
+   * export. A "billed" cycle has no meter of its own, so only the bill is drawn.
    */
   _meters(record) {
     const exporting = (this._data?.export_mode ?? "none") !== "none";
-    const rows = [
-      ["Home Assistant", "ha", record.metered, exporting ? record.export : null],
-      ["Utility", "utility", record.utility, exporting ? record.utility_export : null],
-    ];
     const billed = this._billed(record);
-    const max = Math.max(
-      ...rows.flatMap(([, , imp, exp]) => [imp ?? 0, exp ?? 0]),
-      billed ?? 0,
-      1e-9,
-    );
+    const imp = record.metered;
+    const exp = exporting ? record.export : null;
+    const showMeter = record.status !== "billed";
+    const max = Math.max(showMeter ? imp ?? 0 : 0, showMeter ? exp ?? 0 : 0, billed ?? 0, 1e-9);
     const width = (v) => `width:${(Math.max(v, 0) / max) * 100}%`;
-    const coverage = record.coverage?.utility ?? 0;
-    const bar = ([name, cls, imp, exp]) => {
+    const meter = (name, value, suffix, fill, note) => `
+      <div class="meter">
+        <div class="meter-label"><span>${name}</span><span class="num">${this._qty(value)} ${this._unit}${suffix}</span></div>
+        <div class="track">${fill}</div>
+        ${note ? `<div class="meter-parts muted num">${note}</div>` : ""}
+      </div>`;
+    const rows = [];
+    let legend = "";
+    if (showMeter) {
       const split = imp != null && exp != null;
       const net = split ? imp - exp : null;
-      const onBill = cls === "utility" ? billed : null;
-      let value = onBill ?? this._billable(imp, exp);
+      let value = this._billable(imp, exp);
       let suffix = "";
-      if ((split || onBill !== null) && this._netting) {
+      if (split && this._netting) {
         suffix = value < 0 ? " net export" : " net";
         value = Math.abs(value);
       }
-      const partial =
-        cls === "utility" && onBill === null && imp != null && coverage < 1
-          ? ` <span class="muted">· ${this._pct(coverage)} reported</span>`
-          : "";
       const fill = split
         ? `<div class="fill offset ${net < 0 ? "out" : "in"}" style="${width(Math.min(imp, exp))}"></div>
            <div class="fill ${net < 0 ? "out" : "in"}" style="${width(Math.abs(net))}"></div>`
-        : `<div class="fill ${cls}" style="${width(onBill ?? imp ?? 0)}"></div>`;
-      const notes = [];
-      if (onBill !== null) notes.push("From your bill");
+        : `<div class="fill ha" style="${width(imp ?? 0)}"></div>`;
+      const note = split ? `Import ${this._qty(imp)} · export ${this._qty(exp)} ${this._unit}` : "";
+      rows.push(meter("Home Assistant", value, suffix, fill, note));
       if (split) {
-        const reads = onBill !== null ? "meter reads: " : "";
-        const total = onBill !== null && this._netting ? `, net ${this._qty(net)}` : "";
-        notes.push(`${reads}Import ${this._qty(imp)} · export ${this._qty(exp)} ${this._unit}${total}`);
-      } else if (onBill !== null && imp != null) {
-        notes.push(`meter reads ${this._qty(imp)} ${this._unit}`);
-      }
-      const parts = notes.length
-        ? `<div class="meter-parts muted num">${notes.join(" · ")}</div>`
-        : "";
-      return `
-      <div class="meter">
-        <div class="meter-label"><span>${name}</span><span class="num">${this._qty(value)} ${this._unit}${suffix}${partial}</span></div>
-        <div class="track">${fill}</div>
-        ${parts}
-      </div>`;
-    };
-    const legend = exporting
-      ? `<div class="legend muted small"><span class="key in"></span>Net import
+        legend = `<div class="legend muted small"><span class="key in"></span>Net import
           <span class="key out"></span>Net export
-          <span class="key offset"></span>Import and export cancel</div>`
-      : "";
-    return `<div class="meters">${rows.map(bar).join("")}${legend}</div>`;
+          <span class="key offset"></span>Import and export cancel</div>`;
+      }
+    }
+    if (billed !== null) {
+      const fill = `<div class="fill utility" style="${width(billed)}"></div>`;
+      const suffix = this._netting ? " net" : "";
+      rows.push(meter("Utility", billed, suffix, fill, "From your bill"));
+    }
+    return `<div class="meters">${rows.join("")}${legend}</div>`;
   }
 
   _summary(record, { label, projected, range }) {
     const hasTariff = this._data?.has_tariff;
-    const coverage = record.coverage?.utility ?? 0;
     const start = parseDate(record.start);
     const total = daysBetween(start, parseDate(record.end));
     const day = Math.min(Math.max(daysBetween(start, today()) + 1, 1), total);
@@ -480,8 +462,8 @@ class CheckMyBillCard extends HTMLElement {
     }
 
     const lag =
-      open && coverage < 1
-        ? `<div class="note">Utility data lags ${this._gas ? "1–3" : "1–2"} days behind the meter.</div>`
+      open && this._gas && (record.coverage?.import ?? 0) < 1
+        ? '<div class="note">Gas data can lag 1–3 days.</div>'
         : "";
     return `
       <section class="summary">
@@ -502,7 +484,7 @@ class CheckMyBillCard extends HTMLElement {
   /** The tolerance band as a scale, with a marker where the utility's reading landed. */
   _band(record) {
     const [low, high] = record.band;
-    const value = this._utility(record);
+    const value = this._billed(record);
     const points = [low, high, ...(value == null ? [] : [value])];
     const span = Math.max(...points) - Math.min(...points) || 1;
     const lo = Math.min(...points) - span * 0.35;
@@ -510,19 +492,18 @@ class CheckMyBillCard extends HTMLElement {
     const at = (v) => `${((v - lo) / (hi - lo)) * 100}%`;
     const [, color] = this._status(record.status);
     const tol = this._data?.tolerance_pct;
-    const source = this._billed(record) !== null ? "billed quantity" : "reading";
-    const what = this._netting ? `net ${source}` : source;
-    let caption = `Expected utility ${what} ${this._qty(low)} to ${this._qty(high)} ${this._unit}`;
+    const what = this._netting ? "net billed quantity" : "billed quantity";
+    let caption = `Expected ${what} ${this._qty(low)} to ${this._qty(high)} ${this._unit}`;
     if (tol !== undefined) caption += ` (±${esc(tol)}%)`;
     if (record.deviation_pct) {
       const sign = record.deviation_pct > 0 ? "+" : "";
-      caption += `; utility is ${sign}${this._qty(record.deviation_pct, 1)}% outside it`;
+      caption += `; the bill is ${sign}${this._qty(record.deviation_pct, 1)}% outside it`;
     }
     const marker =
       value == null
         ? ""
         : `<div class="band-marker" style="left:${at(value)};--pill:${color}"
-              title="Utility ${what} ${this._qty(value)} ${this._unit}"></div>`;
+              title="${what} ${this._qty(value)} ${this._unit}"></div>`;
     return `
       <div class="block">
         <div class="block-title">Reconciliation</div>
@@ -553,17 +534,30 @@ class CheckMyBillCard extends HTMLElement {
             <tr class="total"><td>Total</td><td>${this._money(cost.total)}</td></tr>${billed}
           </table>
           <div class="muted">Priced on ${
-            record.cost_basis === "utility" ? "the utility's" : "Home Assistant's"
+            record.cost_basis === "utility" ? "the billed" : "Home Assistant's"
           } ${this._qty(cost.billed_quantity, 1)} ${this._unit}.</div>
         </div>`);
     }
     const side = [this._meters(record)];
     if (record.band && record.status !== "no_data") side.push(this._band(record));
     if (record.status === "no_data") {
-      side.push('<div class="muted">The utility has no data for these dates yet.</div>');
+      const why =
+        this._billed(record) === null
+          ? "There is no bill for these dates, so there is nothing to compare."
+          : "Home Assistant's data for these dates is incomplete.";
+      side.push(`<div class="muted">${why}</div>`);
     }
     blocks.push(`<div class="block">${side.join("")}</div>`);
     return `<div class="details">${blocks.join("")}</div>`;
+  }
+
+  _rowFigures(record) {
+    const billed = this._billed(record);
+    const net = this._netting ? "net: " : "";
+    if (record.status === "billed") return `${net}${this._qty(billed)} ${this._unit}`;
+    const ha = `HA ${this._qty(this._billable(record.metered, record.export))}`;
+    const bill = billed === null ? "" : ` · billed ${this._qty(billed)}`;
+    return `${net}${ha}${bill} ${this._unit}`;
   }
 
   _table(cycles) {
@@ -587,9 +581,7 @@ class CheckMyBillCard extends HTMLElement {
               <span class="status-dot" style="--pill:${color}" title="${esc(label)}"></span>
               <div class="row-main">
                 <div class="row-dates">${this._dates(c)}</div>
-                <div class="muted small">${esc(label)} · ${this._netting ? "net: " : ""}HA ${this._qty(
-                  this._billable(c.metered, c.export),
-                )} · utility ${this._qty(this._utility(c))} ${this._unit}</div>
+                <div class="muted small">${esc(label)} · ${this._rowFigures(c)}</div>
               </div>
               ${right}
               <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.58 12 13.17l4.59-4.59L18 10l-6 6-6-6z"/></svg>
