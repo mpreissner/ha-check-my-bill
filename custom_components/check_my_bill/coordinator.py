@@ -42,11 +42,14 @@ from .core.bills import merge_bills
 from .core.compute import project
 from .core.cycles import Cycle, add_months, backfill, from_cycle_day, from_utility_dates, is_final
 from .core.record import (
+    MIN_CYCLE_DAYS,
     BilledAmounts,
     CycleRecord,
     Source,
     build_record,
     closed_by_rollover,
+    continue_from,
+    is_date_correction,
     reprice,
     rescale,
 )
@@ -309,7 +312,9 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             self._state.sources = sources
             self._state = self._convert_history(self._state)
             # Settings may have changed since the records were built (spec services-api §2).
-            self._state.cycles = [self._reprice(r) for r in self._state.cycles]
+            self._state.cycles = [
+                self._reprice(r) for r in self._state.cycles if not is_date_correction(r)
+            ]
         state = self._state
         await self._update_scales(state)
 
@@ -322,16 +327,23 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         else:
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="no_cycle")
 
+        sensor_cycle = current
+        if source is Source.UTILITY:
+            current = continue_from(current, state.cycles[0] if state.cycles else None)
+
         if state.current is None and not state.cycles:
             await self._backfill(state, current, now)
-        elif (closed := closed_by_rollover(state.current, current)) is not None:
+        elif (closed := closed_by_rollover(state.current, current)) is not None and not (
+            state.current_source is Source.UTILITY and closed.days < MIN_CYCLE_DAYS
+        ):
             old_source = state.current_source or Source.MANUAL
             record = await self._closed_record(closed, old_source, today)
             state.cycles = [r for r in state.cycles if r.start != closed.start]
             state.cycles.insert(0, record)
             _LOGGER.debug("Cycle %s closed: %s", closed, record.status)
 
-        await self._merge_bills(state, current, now)
+        # The sensor's own start, so a bill ending on that day is not left out.
+        await self._merge_bills(state, sensor_cycle, now)
 
         # Opower data lags; closed cycles are recomputed until they are final.
         for index, record in enumerate(state.cycles):

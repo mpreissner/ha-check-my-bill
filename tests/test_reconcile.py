@@ -68,6 +68,51 @@ def test_net_metering_band_is_centered_on_net() -> None:
     assert result.band == Band(pytest.approx(52.6 * 0.98), pytest.approx(52.6 * 1.02))
 
 
+def net(
+    utility: float,
+    utility_export: float,
+    *,
+    metered: float,
+    export: float,
+    utility_exports: float = 1.0,
+) -> CycleTotals:
+    coverage = Coverage(imports=1.0, exports=1.0, utility=1.0, utility_exports=utility_exports)
+    return CycleTotals(metered, export, None, utility, utility_export, coverage)
+
+
+def test_net_metering_compares_net_with_net() -> None:
+    result = reconcile(
+        net(900.0, 150.0, metered=905.0, export=170.0), ExportMode.NET_METERING, final=True
+    )
+    assert result.utility == pytest.approx(750.0)
+    assert result.band == Band(pytest.approx(735 * 0.98), pytest.approx(735 * 1.02))
+    assert result.status is Status.WARN
+
+
+def test_net_export_month() -> None:
+    totals = net(200.0, 500.0, metered=205.0, export=505.0)
+    result = reconcile(totals, ExportMode.NET_METERING, final=True)
+    assert result.band == Band(pytest.approx(-306.0), pytest.approx(-294.0))
+    assert result.status is Status.OK
+    high = reconcile(
+        net(200.0, 470.0, metered=205.0, export=505.0), ExportMode.NET_METERING, final=True
+    )
+    assert high.status is Status.MISMATCH
+    assert high.deviation_pct > 0
+
+
+def test_net_near_zero_keeps_a_usable_band() -> None:
+    totals = net(300.5, 300.0, metered=300.0, export=300.0)
+    result = reconcile(totals, ExportMode.NET_METERING, final=True)
+    assert result.band == Band(pytest.approx(-1.0), pytest.approx(1.0))
+    assert result.status is Status.OK
+
+
+def test_net_metering_needs_complete_utility_export() -> None:
+    totals = net(900.0, 100.0, metered=905.0, export=170.0, utility_exports=0.5)
+    assert reconcile(totals, ExportMode.NET_METERING, final=True).status is Status.NO_DATA
+
+
 def test_no_utility_statistic() -> None:
     result = reconcile(make(None), ExportMode.NONE, final=True)
     assert result.status is Status.NO_DATA

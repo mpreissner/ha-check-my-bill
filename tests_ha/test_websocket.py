@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -46,9 +47,13 @@ async def client(
     Authentication runs at the real time the auth fixtures were created at; a token checked
     before its refresh token was issued is rejected.
     """
-    freezer.move_to(issued)
-    connected = await hass_ws_client(hass)
-    freezer.move_to(NOW)
+    coordinator = hass.config_entries.async_get_entry(entry_id).runtime_data  # type: ignore[union-attr]
+    # Once the real date is past NOW, the jump would otherwise refresh into a later cycle.
+    with patch.object(coordinator, "_async_update_data", return_value=coordinator.data):
+        freezer.move_to(issued)
+        connected = await hass_ws_client(hass)
+        freezer.move_to(NOW)
+        await hass.async_block_till_done()
     return connected
 
 

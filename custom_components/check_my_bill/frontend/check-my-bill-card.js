@@ -352,27 +352,64 @@ class CheckMyBillCard extends HTMLElement {
 
   /* ---------- rendering ---------- */
 
-  /** Two horizontal bars comparing Home Assistant's meter with the utility's. */
+  get _netting() {
+    return this._data?.export_mode === "net_metering";
+  }
+
+  /** The quantity compared and billed: import, less export under net metering. */
+  _billable(imported, exported) {
+    if (imported === null || imported === undefined) return null;
+    return this._netting ? imported - (exported ?? 0) : imported;
+  }
+
+  /**
+   * Two horizontal bars comparing Home Assistant's meter with the utility's.
+   *
+   * With export, a bar is as long as the larger of import and export. The part where they
+   * cancel is faded; the solid rest is the net, blue for import and purple for export.
+   */
   _meters(record) {
-    const ha = record.metered ?? 0;
-    const utility = record.utility ?? 0;
-    const max = Math.max(ha, utility, 1e-9);
+    const exporting = (this._data?.export_mode ?? "none") !== "none";
+    const rows = [
+      ["Home Assistant", "ha", record.metered, exporting ? record.export : null],
+      ["Utility", "utility", record.utility, exporting ? record.utility_export : null],
+    ];
+    const max = Math.max(...rows.flatMap(([, , imp, exp]) => [imp ?? 0, exp ?? 0]), 1e-9);
+    const width = (v) => `width:${(Math.max(v, 0) / max) * 100}%`;
     const coverage = record.coverage?.utility ?? 0;
-    const partial =
-      record.utility != null && coverage < 1
-        ? ` <span class="muted">· ${this._pct(coverage)} reported</span>`
+    const bar = ([name, cls, imp, exp]) => {
+      const split = imp != null && exp != null;
+      const net = split ? imp - exp : null;
+      let value = this._billable(imp, exp);
+      let suffix = "";
+      if (split && this._netting) {
+        suffix = value < 0 ? " net export" : " net";
+        value = Math.abs(value);
+      }
+      const partial =
+        cls === "utility" && imp != null && coverage < 1
+          ? ` <span class="muted">· ${this._pct(coverage)} reported</span>`
+          : "";
+      const fill = split
+        ? `<div class="fill offset ${net < 0 ? "out" : "in"}" style="${width(Math.min(imp, exp))}"></div>
+           <div class="fill ${net < 0 ? "out" : "in"}" style="${width(Math.abs(net))}"></div>`
+        : `<div class="fill ${cls}" style="${width(imp ?? 0)}"></div>`;
+      const parts = split
+        ? `<div class="meter-parts muted num">Import ${this._qty(imp)} · export ${this._qty(exp)} ${this._unit}</div>`
         : "";
-    const bar = (name, cls, value, extra) => `
+      return `
       <div class="meter">
-        <div class="meter-label"><span>${name}</span><span class="num">${this._qty(value)} ${this._unit}${extra}</span></div>
-        <div class="track"><div class="fill ${cls}" style="width:${((value ?? 0) / max) * 100}%"></div></div>
+        <div class="meter-label"><span>${name}</span><span class="num">${this._qty(value)} ${this._unit}${suffix}${partial}</span></div>
+        <div class="track">${fill}</div>
+        ${parts}
       </div>`;
-    return `<div class="meters">${bar("Home Assistant", "ha", record.metered, "")}${bar(
-      "Utility",
-      "utility",
-      record.utility,
-      partial,
-    )}</div>`;
+    };
+    const legend = exporting
+      ? `<div class="legend muted small"><span class="key in"></span>Net import
+          <span class="key out"></span>Net export
+          <span class="key offset"></span>Import and export cancel</div>`
+      : "";
+    return `<div class="meters">${rows.map(bar).join("")}${legend}</div>`;
   }
 
   _summary(record, { label, projected }) {
@@ -438,7 +475,7 @@ class CheckMyBillCard extends HTMLElement {
   /** The tolerance band as a scale, with a marker where the utility's reading landed. */
   _band(record) {
     const [low, high] = record.band;
-    const value = record.utility;
+    const value = this._billable(record.utility, record.utility_export);
     const points = [low, high, ...(value == null ? [] : [value])];
     const span = Math.max(...points) - Math.min(...points) || 1;
     const lo = Math.min(...points) - span * 0.35;
@@ -446,7 +483,8 @@ class CheckMyBillCard extends HTMLElement {
     const at = (v) => `${((v - lo) / (hi - lo)) * 100}%`;
     const [, color] = this._status(record.status);
     const tol = this._data?.tolerance_pct;
-    let caption = `Expected utility reading ${this._qty(low)}–${this._qty(high)} ${this._unit}`;
+    const what = this._netting ? "net reading" : "reading";
+    let caption = `Expected utility ${what} ${this._qty(low)} to ${this._qty(high)} ${this._unit}`;
     if (tol !== undefined) caption += ` (±${esc(tol)}%)`;
     if (record.deviation_pct) {
       const sign = record.deviation_pct > 0 ? "+" : "";
@@ -456,7 +494,7 @@ class CheckMyBillCard extends HTMLElement {
       value == null
         ? ""
         : `<div class="band-marker" style="left:${at(value)};--pill:${color}"
-              title="Utility ${this._qty(value)} ${this._unit}"></div>`;
+              title="Utility ${what} ${this._qty(value)} ${this._unit}"></div>`;
     return `
       <div class="block">
         <div class="block-title">Reconciliation</div>
@@ -492,15 +530,7 @@ class CheckMyBillCard extends HTMLElement {
         </div>`);
     }
     const side = [this._meters(record)];
-    if (record.band) side.push(this._band(record));
-    if (this._data?.export_mode && this._data.export_mode !== "none") {
-      side.push(
-        `<div class="muted">Export: HA ${this._qty(record.export, 1)} ${this._unit}, utility ${this._qty(
-          record.utility_export,
-          1,
-        )} ${this._unit}.</div>`,
-      );
-    }
+    if (record.band && record.status !== "no_data") side.push(this._band(record));
     if (record.status === "no_data") {
       side.push('<div class="muted">The utility has no data for these dates yet.</div>');
     }
@@ -529,9 +559,9 @@ class CheckMyBillCard extends HTMLElement {
               <span class="status-dot" style="--pill:${color}" title="${esc(label)}"></span>
               <div class="row-main">
                 <div class="row-dates">${this._dates(c)}</div>
-                <div class="muted small">${esc(label)} · HA ${this._qty(c.metered)} · utility ${this._qty(
-                  c.utility,
-                )} ${this._unit}</div>
+                <div class="muted small">${esc(label)} · ${this._netting ? "net: " : ""}HA ${this._qty(
+                  this._billable(c.metered, c.export),
+                )} · utility ${this._qty(this._billable(c.utility, c.utility_export))} ${this._unit}</div>
               </div>
               ${right}
               <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.58 12 13.17l4.59-4.59L18 10l-6 6-6-6z"/></svg>
@@ -632,8 +662,17 @@ const STYLE = `
   .meters { display: flex; flex-direction: column; gap: 8px; }
   .meter-label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85em;
     margin-bottom: 3px; }
-  .track { height: 6px; border-radius: 3px; background: var(--divider-color, #e0e0e0); overflow: hidden; }
-  .fill { height: 100%; border-radius: 3px; }
+  .track { display: flex; height: 8px; border-radius: 4px; overflow: hidden;
+    background: var(--divider-color, #e0e0e0); }
+  .fill { height: 100%; flex: none; }
+  .fill.in, .key.in { background: var(--energy-grid-consumption-color, #488fc2); }
+  .fill.out, .key.out { background: var(--energy-grid-return-color, #8353d1); }
+  .fill.offset.in { background: color-mix(in srgb, var(--energy-grid-consumption-color, #488fc2) 35%, transparent); }
+  .fill.offset.out { background: color-mix(in srgb, var(--energy-grid-return-color, #8353d1) 35%, transparent); }
+  .key.offset { background: color-mix(in srgb, var(--secondary-text-color, #727272) 35%, transparent); }
+  .key { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 4px 0 10px; }
+  .key:first-child { margin-left: 0; }
+  .meter-parts { font-size: 0.8em; margin-top: 2px; }
   .fill.ha { background: var(--primary-color); }
   .fill.utility { background: var(--energy-grid-consumption-color, #488fc2); }
 
