@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -46,9 +47,13 @@ async def client(
     Authentication runs at the real time the auth fixtures were created at; a token checked
     before its refresh token was issued is rejected.
     """
-    freezer.move_to(issued)
-    connected = await hass_ws_client(hass)
-    freezer.move_to(NOW)
+    coordinator = hass.config_entries.async_get_entry(entry_id).runtime_data  # type: ignore[union-attr]
+    # Once the real date is past NOW, the jump would otherwise refresh into a later cycle.
+    with patch.object(coordinator, "_async_update_data", return_value=coordinator.data):
+        freezer.move_to(issued)
+        connected = await hass_ws_client(hass)
+        freezer.move_to(NOW)
+        await hass.async_block_till_done()
     return connected
 
 
@@ -61,7 +66,7 @@ async def test_cycles(hass: HomeAssistant, client: Any, entry_id: str) -> None:
     assert result["currency"] == hass.config.currency
     assert (result["meter"], result["unit"]) == ("electric", "kWh")
     assert result["export_mode"] == "none"
-    assert result["tolerance_pct"] == 2.0
+    assert result["tolerance_pct"] == 3.0
     assert result["has_tariff"] is True
 
     current = result["current"]
@@ -78,7 +83,7 @@ async def test_cycles(hass: HomeAssistant, client: Any, entry_id: str) -> None:
     assert [c["start"] for c in cycles] == ["2026-10-03", "2026-09-03", "2026-08-03"]
     assert cycles[0]["last_day"] == "2026-11-02"
     assert all(c["source"] == "backfill" and c["estimated"] for c in cycles)
-    assert cycles[0]["status"] == "ok"
+    assert cycles[0]["status"] == "no_data"
     assert cycles[0]["expected_cost"]["total"] > 0
 
 

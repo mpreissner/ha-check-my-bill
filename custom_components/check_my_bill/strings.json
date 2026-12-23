@@ -203,7 +203,8 @@
           "warn": "Warning",
           "mismatch": "Mismatch",
           "no_data": "No data",
-          "in_progress": "In progress"
+          "in_progress": "In progress",
+          "billed": "Billed"
         }
       },
       "cycle_start": {
@@ -228,7 +229,7 @@
       "message": "This cycle's dates came from the utility and can't be edited."
     },
     "invalid_dates": {
-      "message": "The end date must not be before the start date."
+      "message": "The end date must be after the start date."
     },
     "cycle_overlap": {
       "message": "The new dates overlap another cycle or the current one. Shorten the neighbouring cycle first."
@@ -249,11 +250,11 @@
         },
         "start": {
           "name": "Start",
-          "description": "The first day of the billing period on the bill."
+          "description": "The billing period's first date as printed on the bill."
         },
         "end": {
           "name": "End",
-          "description": "The last day of the billing period on the bill."
+          "description": "The billing period's end (meter read) date as printed on the bill."
         }
       }
     },

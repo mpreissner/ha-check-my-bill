@@ -1,7 +1,7 @@
 """Billing-cycle boundary math.
 
-A cycle is a half-open range of local calendar dates, ``[start, end)``. Utilities report
-cycles with an inclusive end date; :func:`from_utility_dates` converts.
+A cycle is a half-open range of local calendar dates, ``[start, end)``: ``start`` and ``end``
+are the meter-read dates, which is how utilities name a billing period.
 """
 
 import calendar
@@ -30,7 +30,7 @@ class Cycle:
 
     @property
     def last_day(self) -> date:
-        """The inclusive last day, as a utility would print it on the bill."""
+        """The last day whose usage counts: the day before the closing read."""
         return self.end - timedelta(days=1)
 
     def contains(self, day: date) -> bool:
@@ -46,8 +46,11 @@ class Cycle:
 
 
 def from_utility_dates(start_date: date, end_date: date) -> Cycle:
-    """Build a cycle from a utility's start and inclusive end date."""
-    return Cycle(start_date, end_date + timedelta(days=1))
+    """Build a cycle from a utility's start and end dates.
+
+    The end date is the closing read, which also starts the next period.
+    """
+    return Cycle(start_date, end_date)
 
 
 def add_months(day: date, months: int) -> date:

@@ -16,8 +16,8 @@ from core.cycles import (
 NY = ZoneInfo("America/New_York")
 
 
-def test_utility_dates_have_inclusive_end() -> None:
-    cycle = from_utility_dates(date(2026, 10, 3), date(2026, 11, 1))
+def test_utility_end_date_is_the_closing_read() -> None:
+    cycle = from_utility_dates(date(2026, 10, 3), date(2026, 11, 2))
     assert cycle == Cycle(date(2026, 10, 3), date(2026, 11, 2))
     assert cycle.days == 30
     assert cycle.last_day == date(2026, 11, 1)

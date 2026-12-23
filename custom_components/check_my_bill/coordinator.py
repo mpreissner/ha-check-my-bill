@@ -42,11 +42,14 @@ from .core.bills import merge_bills
 from .core.compute import project
 from .core.cycles import Cycle, add_months, backfill, from_cycle_day, from_utility_dates, is_final
 from .core.record import (
+    MIN_CYCLE_DAYS,
     BilledAmounts,
     CycleRecord,
     Source,
     build_record,
     closed_by_rollover,
+    continue_from,
+    is_date_correction,
     reprice,
     rescale,
 )
@@ -118,6 +121,8 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         self.tariff = tariff_from_options(options.get(CONF_TARIFF), self.export_mode)
         default_tolerance = DEFAULT_GAS_TOLERANCE_PCT if gas else DEFAULT_TOLERANCE_PCT
         self.tolerance = float(options.get(CONF_TOLERANCE, default_tolerance)) / 100
+        self.independent_meter = not self.ids.imports.startswith("opower:")
+        """False when HA's own figure is the utility's data, so it cannot check the bill."""
         self.daily_only = gas
         """Gas is compared by day (docs/specs/gas.md §4)."""
         self.store = CycleStore(hass, entry.entry_id)
@@ -154,7 +159,7 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         if start_entity := data.get(CONF_CYCLE_START_ENTITY):
             start = _state_date(self.hass, start_entity)
             end = _state_date(self.hass, data.get(CONF_CYCLE_END_ENTITY, ""))
-            if start is None or end is None or end < start:
+            if start is None or end is None or end <= start:
                 return None
             return from_utility_dates(start, end), Source.UTILITY
         if cycle_day := data.get(CONF_CYCLE_DAY):
@@ -176,6 +181,7 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             export_mode=self.export_mode,
             tolerance=self.tolerance,
             bill=bill,
+            independent=self.independent_meter,
         )
 
     async def _backfill(self, state: StoredState, current: Cycle, now: datetime) -> None:
@@ -226,7 +232,9 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             await self._closed_record(b.cycle, Source.UTILITY, now.date(), bill=b.amounts)
             for b in result.compute
         ]
-        state.cycles = sorted([*result.keep, *added], key=lambda r: r.start, reverse=True)
+        # A kept record may only now have its bill, which changes what it is compared with.
+        kept = [self._reprice(r) for r in result.keep]
+        state.cycles = sorted([*kept, *added], key=lambda r: r.start, reverse=True)
         _LOGGER.debug("Merged %d bills from Opower, %d computed", len(bills), len(added))
 
     async def _async_update_data(self) -> BillData:
@@ -309,7 +317,9 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             self._state.sources = sources
             self._state = self._convert_history(self._state)
             # Settings may have changed since the records were built (spec services-api §2).
-            self._state.cycles = [self._reprice(r) for r in self._state.cycles]
+            self._state.cycles = [
+                self._reprice(r) for r in self._state.cycles if not is_date_correction(r)
+            ]
         state = self._state
         await self._update_scales(state)
 
@@ -322,16 +332,23 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         else:
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="no_cycle")
 
+        sensor_cycle = current
+        if source is Source.UTILITY:
+            current = continue_from(current, state.cycles[0] if state.cycles else None)
+
         if state.current is None and not state.cycles:
             await self._backfill(state, current, now)
-        elif (closed := closed_by_rollover(state.current, current)) is not None:
+        elif (closed := closed_by_rollover(state.current, current)) is not None and not (
+            state.current_source is Source.UTILITY and closed.days < MIN_CYCLE_DAYS
+        ):
             old_source = state.current_source or Source.MANUAL
             record = await self._closed_record(closed, old_source, today)
             state.cycles = [r for r in state.cycles if r.start != closed.start]
             state.cycles.insert(0, record)
             _LOGGER.debug("Cycle %s closed: %s", closed, record.status)
 
-        await self._merge_bills(state, current, now)
+        # The sensor's own start, so a bill ending on that day is not left out.
+        await self._merge_bills(state, sensor_cycle, now)
 
         # Opower data lags; closed cycles are recomputed until they are final.
         for index, record in enumerate(state.cycles):
@@ -369,6 +386,7 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             export_mode=self.export_mode,
             tolerance=self.tolerance,
             cost_until=cost_until,
+            independent=self.independent_meter,
         )
         if self.tariff is None:
             return record, None
@@ -394,7 +412,11 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
 
     def _reprice(self, record: CycleRecord) -> CycleRecord:
         return reprice(
-            record, tariff=self.tariff, export_mode=self.export_mode, tolerance=self.tolerance
+            record,
+            tariff=self.tariff,
+            export_mode=self.export_mode,
+            tolerance=self.tolerance,
+            independent=self.independent_meter,
         )
 
     def _loaded_state(self) -> StoredState:
@@ -413,11 +435,11 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             translation_placeholders={"date": cycle_start.isoformat()},
         )
 
-    async def async_set_cycle_dates(self, cycle_start: date, start: date, last_day: date) -> None:
+    async def async_set_cycle_dates(self, cycle_start: date, start: date, end: date) -> None:
         """Move a closed cycle's estimated boundaries to the dates on the bill."""
-        if last_day < start:
+        if end <= start:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_dates")
-        new = Cycle(start, last_day + timedelta(days=1))
+        new = Cycle(start, end)
         async with self._lock:
             state = self._loaded_state()
             index = self._index(state, cycle_start)
@@ -463,6 +485,9 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         totals = await cycle_totals(
             self.hass, self.ids, cycle, tz, until, daily_only=self.daily_only
         )
+        # A range that is exactly a billed period is compared with that bill.
+        history = () if self._state is None else self._state.cycles
+        bill = next((r.bill for r in history if r.cycle == cycle), None)
         return build_record(
             cycle,
             totals,
@@ -473,4 +498,6 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             export_mode=self.export_mode,
             tolerance=self.tolerance,
             cost_until=None if closed else now.date() + timedelta(days=1),
+            bill=bill,
+            independent=self.independent_meter,
         )

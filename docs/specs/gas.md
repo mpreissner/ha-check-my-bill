@@ -96,7 +96,7 @@ For **gas**:
 - **cycle** and **tariff** steps as today, except:
   - rate fields are labelled per entry unit (e.g. `$/thm`);
   - there is no export mode;
-  - the tolerance default is 5% (§4).
+  - the tolerance default is 3% (§4).
 
 The billing unit is stored in `entry.data`. Reconfigure can change it. A change reprices
 and recomputes non-final cycles. Final cycles are converted in storage by the same scale,
@@ -152,9 +152,9 @@ billing unit too.
 - **Daily comparison.** Opower gas data is daily at best, and many utilities post it a day
   or more late. Gas entries always use `day` slots (`daily_only=True`), for the open
   cycle too. Coverage is then per day, and an hourly query never makes it look complete.
-- **Default tolerance 5%.** Gas meters register uncorrected volume. The utility corrects
-  for temperature, pressure and altitude, and a bill in therms may apply a therm factor
-  that this integration treats as 1. 2% would flag normal months; the user can tighten it.
+- **Default tolerance 3%**, as for electric. Gas meters register uncorrected volume, and
+  the utility corrects it, so a user can loosen it. When the gas statistic is Opower's own,
+  the cycle is `billed` and never warns (bill-validation.md §3.5).
 - **Calibration ratio** works as for electric. It is informative only.
 - Reconciliation, status bands, projection and pricing are otherwise unchanged.
 
@@ -182,11 +182,12 @@ Record keys are the unit-neutral names from §1.1.
 ## 7. Card
 
 - Every "kWh" in the card comes from `unit`. That covers the meter labels, the band
-  caption, the row line ("HA x · utility y CCF") and the rate units.
+  caption, the row line ("HA x · billed y CCF") and the rate units.
 - The header badge uses a flame icon for gas and the lightning icon for electric.
   The default title is "Gas bill" or "Electric bill".
 - There is no export block for gas (the export mode is `none` anyway).
-- The lag note for gas says "utility data lags 1–3 days".
+- While a gas cycle is open and HA's data is incomplete, the card says "Gas data can lag
+  1–3 days.".
 
 ## 8. Entry title and unique ID
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 
 import voluptuous as vol
@@ -194,8 +194,8 @@ def _carry_over(new: dict[str, Any], base: TariffVersion) -> dict[str, Any]:
 
 
 def cycle_day_from(last_bill_end: date) -> int:
-    """The meter-read day implied by the last bill's (inclusive) end date."""
-    return min(28, (last_bill_end + timedelta(days=1)).day)
+    """The meter-read day implied by the last bill's end (read) date."""
+    return min(28, last_bill_end.day)
 
 
 def _account_label(account: OpowerAccount) -> str:

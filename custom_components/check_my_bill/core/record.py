@@ -12,7 +12,14 @@ from typing import Any
 
 from .compute import Coverage, CycleTotals, cost_basis
 from .cycles import Cycle
-from .reconcile import DEFAULT_TOLERANCE, Band, Status, calibration_ratio, reconcile
+from .reconcile import (
+    DEFAULT_TOLERANCE,
+    Band,
+    Status,
+    billed_value,
+    calibration_ratio,
+    reconcile,
+)
 from .tariff import CostBreakdown, ExportMode, Tariff, cost
 
 
@@ -50,7 +57,6 @@ class CycleRecord:
     metered: float
     export: float | None
     netted: float | None
-    utility: float | None
     utility_export: float | None
     coverage: Coverage
     status: Status
@@ -60,7 +66,7 @@ class CycleRecord:
     cost: CostBreakdown | None
     """Expected charges; None without a tariff. To date for the open cycle."""
     cost_basis: str | None
-    """``"utility"`` or ``"meter"``: which quantities the cost was computed from."""
+    """``"utility"`` (the bill) or ``"meter"``: which quantity the cost was computed from."""
     bill: BilledAmounts | None = None
     """The utility's bill for this period, when Opower reported one."""
 
@@ -68,6 +74,11 @@ class CycleRecord:
     def cycle(self) -> Cycle:
         """The cycle this record covers."""
         return Cycle(self.start, self.end)
+
+    @property
+    def utility_quantity(self) -> float | None:
+        """The utility's figure: the quantity on the bill, if there is one."""
+        return billed_value(None if self.bill is None else self.bill.quantity)
 
     @property
     def estimated(self) -> bool:
@@ -81,7 +92,6 @@ class CycleRecord:
             metered=self.metered,
             export=self.export,
             netted=self.netted,
-            utility=self.utility,
             utility_export=self.utility_export,
             coverage=self.coverage,
         )
@@ -96,13 +106,10 @@ class CycleRecord:
             "metered": self.metered,
             "export": self.export,
             "netted": self.netted,
-            "utility": self.utility,
             "utility_export": self.utility_export,
             "coverage": {
                 "import": self.coverage.imports,
                 "export": self.coverage.exports,
-                "utility": self.coverage.utility,
-                "utility_export": self.coverage.utility_exports,
             },
             "status": self.status.value,
             "band": None if self.band is None else [self.band.low, self.band.high],
@@ -131,13 +138,10 @@ class CycleRecord:
             metered=float(data["metered"]),
             export=data.get("export"),
             netted=data.get("netted"),
-            utility=data.get("utility"),
             utility_export=data.get("utility_export"),
             coverage=Coverage(
                 imports=float(cov["import"]),
                 exports=cov.get("export"),
-                utility=cov.get("utility"),
-                utility_exports=cov.get("utility_export"),
             ),
             status=Status(data["status"]),
             band=None if band is None else Band(float(band[0]), float(band[1])),
@@ -155,7 +159,6 @@ _LEGACY_RECORD_KEYS = {
     "metered_kwh": "metered",
     "export_kwh": "export",
     "netted_kwh": "netted",
-    "utility_kwh": "utility",
     "utility_export_kwh": "utility_export",
 }
 
@@ -224,6 +227,7 @@ def build_record(
     tolerance: float = DEFAULT_TOLERANCE,
     cost_until: date | None = None,
     bill: BilledAmounts | None = None,
+    independent: bool = True,
 ) -> CycleRecord:
     """Reconcile and price one cycle.
 
@@ -231,12 +235,20 @@ def build_record(
     ``in_progress``. ``cost_until`` (exclusive) prices only the days so far, for the open
     cycle; the monthly fixed charge is still prorated over the whole cycle.
     """
-    result = reconcile(totals, export_mode, final=closed, tolerance=tolerance)
+    billed = billed_value(None if bill is None else bill.quantity)
+    result = reconcile(
+        totals,
+        export_mode,
+        final=closed,
+        tolerance=tolerance,
+        billed=billed,
+        independent=independent,
+    )
 
     expected: CostBreakdown | None = None
     basis_source: str | None = None
     if tariff is not None:
-        basis = cost_basis(totals)
+        basis = cost_basis(totals, billed, net=export_mode is ExportMode.NET_METERING)
         end = cycle.end if cost_until is None else max(min(cost_until, cycle.end), cycle.start)
         if end > cycle.start:
             expected = cost(
@@ -257,13 +269,12 @@ def build_record(
         metered=totals.metered,
         export=totals.export,
         netted=totals.netted,
-        utility=totals.utility,
         utility_export=totals.utility_export,
         coverage=totals.coverage,
         status=result.status,
         band=result.band,
         deviation_pct=result.deviation_pct,
-        calibration_ratio=calibration_ratio(totals),
+        calibration_ratio=calibration_ratio(totals, billed) if independent else None,
         cost=expected,
         cost_basis=basis_source,
         bill=bill,
@@ -276,6 +287,7 @@ def reprice(
     tariff: Tariff | None,
     export_mode: ExportMode = ExportMode.NONE,
     tolerance: float = DEFAULT_TOLERANCE,
+    independent: bool = True,
 ) -> CycleRecord:
     """A closed record rebuilt from its own totals with other settings.
 
@@ -291,6 +303,7 @@ def reprice(
         export_mode=export_mode,
         tolerance=tolerance,
         bill=record.bill,
+        independent=independent,
     )
 
 
@@ -308,12 +321,35 @@ def rescale(record: CycleRecord, factor: float) -> CycleRecord:
         metered=record.metered * factor,
         export=_times(record.export, factor),
         netted=_times(record.netted, factor),
-        utility=_times(record.utility, factor),
         utility_export=_times(record.utility_export, factor),
         bill=None
         if record.bill is None
         else replace(record.bill, quantity=_times(record.bill.quantity, factor)),
     )
+
+
+MIN_CYCLE_DAYS = 20
+"""The utility's date sensors can shift by a day or so after a bill; a "cycle" shorter than
+this is such a correction, not a billing period."""
+
+
+def is_date_correction(record: CycleRecord) -> bool:
+    """Whether a stored record came from a shift in the date sensors, not from a bill."""
+    return (
+        record.source is Source.UTILITY
+        and record.bill is None
+        and record.cycle.days < MIN_CYCLE_DAYS
+    )
+
+
+def continue_from(current: Cycle, newest: CycleRecord | None, max_gap_days: int = 3) -> Cycle:
+    """``current`` starting where the newest closed cycle ended, if it starts just after it.
+
+    Billing periods are contiguous, so a gap of a few days is the start-date sensor moving.
+    """
+    if newest is None or not 0 < (current.start - newest.end).days <= max_gap_days:
+        return current
+    return Cycle(newest.end, current.end)
 
 
 def closed_by_rollover(
