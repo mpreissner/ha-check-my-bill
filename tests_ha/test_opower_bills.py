@@ -156,7 +156,7 @@ async def test_user_dates_win_over_bills(
     await hass.services.async_call(
         DOMAIN,
         "set_cycle_dates",
-        {"cycle_start": "2026-10-03", "start": "2026-10-07", "end": "2026-11-02"},
+        {"cycle_start": "2026-10-03", "start": "2026-10-07", "end": "2026-11-03"},
         blocking=True,
     )
 
@@ -168,3 +168,21 @@ async def test_user_dates_win_over_bills(
         ("2026-08-05", "2026-09-04", "utility"),
     ]
     assert entry.runtime_data.data.history[0].start == date(2026, 10, 7)
+
+
+async def test_a_bill_for_a_stored_cycle_is_reconciled(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await _seed(hass, freezer)
+    api = FakeApi(RuntimeError("not yet"))
+    add_opower(hass, api)
+    entry = await setup_entry(hass, {CONF_CYCLE_DAY: 3})
+    assert entry.runtime_data.data.history[0].status == "ok"
+
+    # Same dates as the stored record, but billed at twice the reads.
+    billed = 2 * 745 * UTILITY_PER_HOUR
+    api.reads = [Read(local(2026, 10, 3), local(2026, 11, 3), billed, 100.0)]
+    await _later(hass, freezer, entry, timedelta(hours=1))
+    newest = entry.runtime_data.data.history[0]
+    assert (newest.source, newest.bill and newest.bill.quantity) == ("utility", billed)
+    assert newest.status == "mismatch"

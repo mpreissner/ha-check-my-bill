@@ -12,7 +12,7 @@ from enum import StrEnum
 from .compute import CycleTotals
 from .tariff import ExportMode
 
-DEFAULT_TOLERANCE = 0.02
+DEFAULT_TOLERANCE = 0.05
 CALIBRATION_MAX_EXPORT = 0.01
 """A cycle with less export than this counts as export-free for the calibration ratio."""
 NET_MIN_BASIS = 50.0
@@ -61,6 +61,14 @@ def band(totals: CycleTotals, mode: ExportMode, tolerance: float) -> Band:
     return Band(low * (1 - tolerance), totals.metered * (1 + tolerance))
 
 
+def billed_value(billed: float | None) -> float | None:
+    """The bill's quantity if it can stand in for the meter reads.
+
+    How a utility prints a net-export month is unknown, so zero and below fall back to reads.
+    """
+    return billed if billed is not None and billed > 0 else None
+
+
 @dataclass(frozen=True, slots=True)
 class Reconciliation:
     """Result for one cycle."""
@@ -77,30 +85,39 @@ def reconcile(
     *,
     final: bool,
     tolerance: float = DEFAULT_TOLERANCE,
+    billed: float | None = None,
 ) -> Reconciliation:
     """Classify a cycle.
 
     ``final`` says the cycle has closed and its data should be complete. Incomplete data
     in an open cycle is ``in_progress``; in a closed one it is ``no_data``. Incomplete
     data never produces ``mismatch``.
+
+    ``billed`` is the quantity on the utility's bill. When there is one it is the utility's
+    side of the comparison, and the meter reads need not be complete.
     """
+    billed = billed_value(billed)
     if not 0 <= tolerance < 1:
         raise ValueError(f"tolerance must be in [0, 1), got {tolerance}")
-    if totals.utility is None:
+    if totals.utility is None and billed is None:
         return Reconciliation(Status.NO_DATA, None, None, None)
 
     expected = band(totals, mode, tolerance)
     # Missing export hours count as zero, which inflates the netted low edge (and the
     # net-metering center), so export completeness matters in every mode.
-    complete = totals.coverage.imports == 1.0 and totals.coverage.utility == 1.0
+    complete = totals.coverage.imports == 1.0
     if totals.coverage.exports is not None:
         complete = complete and totals.coverage.exports == 1.0
-    value = totals.utility
-    if mode is ExportMode.NET_METERING:
-        # A utility statistic with no separate return statistic is taken to be net already.
-        value -= totals.utility_export or 0.0
-        if totals.coverage.utility_exports is not None:
-            complete = complete and totals.coverage.utility_exports == 1.0
+    if billed is not None:
+        value = billed
+    else:
+        value = totals.utility
+        complete = complete and totals.coverage.utility == 1.0
+        if mode is ExportMode.NET_METERING:
+            # A utility statistic with no separate return statistic is taken to be net already.
+            value -= totals.utility_export or 0.0
+            if totals.coverage.utility_exports is not None:
+                complete = complete and totals.coverage.utility_exports == 1.0
     if not complete:
         status = Status.NO_DATA if final else Status.IN_PROGRESS
         return Reconciliation(status, expected, value, None)

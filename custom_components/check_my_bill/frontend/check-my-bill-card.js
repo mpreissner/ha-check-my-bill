@@ -320,9 +320,10 @@ class CheckMyBillCard extends HTMLElement {
     );
   }
 
-  _dates(record) {
+  /** A cycle is named by its read dates; a picked range by its first and last days. */
+  _dates(record, { range = false } = {}) {
     const first = parseDate(record.start);
-    const last = parseDate(record.last_day);
+    const last = parseDate(range ? record.last_day : record.end);
     const thisYear = today().getFullYear();
     const short = { month: "short", day: "numeric" };
     const withYear = { ...short, year: "numeric" };
@@ -362,6 +363,17 @@ class CheckMyBillCard extends HTMLElement {
     return this._netting ? imported - (exported ?? 0) : imported;
   }
 
+  /** The quantity on the utility's bill, when it can stand in for the meter reads. */
+  _billed(record) {
+    const quantity = record.bill?.quantity;
+    return quantity != null && quantity > 0 ? quantity : null;
+  }
+
+  /** The utility's side of the comparison: the bill, else the meter reads. */
+  _utility(record) {
+    return this._billed(record) ?? this._billable(record.utility, record.utility_export);
+  }
+
   /**
    * Two horizontal bars comparing Home Assistant's meter with the utility's.
    *
@@ -374,28 +386,43 @@ class CheckMyBillCard extends HTMLElement {
       ["Home Assistant", "ha", record.metered, exporting ? record.export : null],
       ["Utility", "utility", record.utility, exporting ? record.utility_export : null],
     ];
-    const max = Math.max(...rows.flatMap(([, , imp, exp]) => [imp ?? 0, exp ?? 0]), 1e-9);
+    const billed = this._billed(record);
+    const max = Math.max(
+      ...rows.flatMap(([, , imp, exp]) => [imp ?? 0, exp ?? 0]),
+      billed ?? 0,
+      1e-9,
+    );
     const width = (v) => `width:${(Math.max(v, 0) / max) * 100}%`;
     const coverage = record.coverage?.utility ?? 0;
     const bar = ([name, cls, imp, exp]) => {
       const split = imp != null && exp != null;
       const net = split ? imp - exp : null;
-      let value = this._billable(imp, exp);
+      const onBill = cls === "utility" ? billed : null;
+      let value = onBill ?? this._billable(imp, exp);
       let suffix = "";
-      if (split && this._netting) {
+      if ((split || onBill !== null) && this._netting) {
         suffix = value < 0 ? " net export" : " net";
         value = Math.abs(value);
       }
       const partial =
-        cls === "utility" && imp != null && coverage < 1
+        cls === "utility" && onBill === null && imp != null && coverage < 1
           ? ` <span class="muted">· ${this._pct(coverage)} reported</span>`
           : "";
       const fill = split
         ? `<div class="fill offset ${net < 0 ? "out" : "in"}" style="${width(Math.min(imp, exp))}"></div>
            <div class="fill ${net < 0 ? "out" : "in"}" style="${width(Math.abs(net))}"></div>`
-        : `<div class="fill ${cls}" style="${width(imp ?? 0)}"></div>`;
-      const parts = split
-        ? `<div class="meter-parts muted num">Import ${this._qty(imp)} · export ${this._qty(exp)} ${this._unit}</div>`
+        : `<div class="fill ${cls}" style="${width(onBill ?? imp ?? 0)}"></div>`;
+      const notes = [];
+      if (onBill !== null) notes.push("From your bill");
+      if (split) {
+        const reads = onBill !== null ? "meter reads: " : "";
+        const total = onBill !== null && this._netting ? `, net ${this._qty(net)}` : "";
+        notes.push(`${reads}Import ${this._qty(imp)} · export ${this._qty(exp)} ${this._unit}${total}`);
+      } else if (onBill !== null && imp != null) {
+        notes.push(`meter reads ${this._qty(imp)} ${this._unit}`);
+      }
+      const parts = notes.length
+        ? `<div class="meter-parts muted num">${notes.join(" · ")}</div>`
         : "";
       return `
       <div class="meter">
@@ -412,7 +439,7 @@ class CheckMyBillCard extends HTMLElement {
     return `<div class="meters">${rows.map(bar).join("")}${legend}</div>`;
   }
 
-  _summary(record, { label, projected }) {
+  _summary(record, { label, projected, range }) {
     const hasTariff = this._data?.has_tariff;
     const coverage = record.coverage?.utility ?? 0;
     const start = parseDate(record.start);
@@ -461,7 +488,7 @@ class CheckMyBillCard extends HTMLElement {
         <div class="head">
           <div>
             <div class="label">${esc(label)}</div>
-            <div class="dates">${this._dates(record)}</div>
+            <div class="dates">${this._dates(record, { range })}</div>
           </div>
           ${this._pill(record.status)}
         </div>
@@ -475,7 +502,7 @@ class CheckMyBillCard extends HTMLElement {
   /** The tolerance band as a scale, with a marker where the utility's reading landed. */
   _band(record) {
     const [low, high] = record.band;
-    const value = this._billable(record.utility, record.utility_export);
+    const value = this._utility(record);
     const points = [low, high, ...(value == null ? [] : [value])];
     const span = Math.max(...points) - Math.min(...points) || 1;
     const lo = Math.min(...points) - span * 0.35;
@@ -483,7 +510,8 @@ class CheckMyBillCard extends HTMLElement {
     const at = (v) => `${((v - lo) / (hi - lo)) * 100}%`;
     const [, color] = this._status(record.status);
     const tol = this._data?.tolerance_pct;
-    const what = this._netting ? "net reading" : "reading";
+    const source = this._billed(record) !== null ? "billed quantity" : "reading";
+    const what = this._netting ? `net ${source}` : source;
     let caption = `Expected utility ${what} ${this._qty(low)} to ${this._qty(high)} ${this._unit}`;
     if (tol !== undefined) caption += ` (±${esc(tol)}%)`;
     if (record.deviation_pct) {
@@ -561,7 +589,7 @@ class CheckMyBillCard extends HTMLElement {
                 <div class="row-dates">${this._dates(c)}</div>
                 <div class="muted small">${esc(label)} · ${this._netting ? "net: " : ""}HA ${this._qty(
                   this._billable(c.metered, c.export),
-                )} · utility ${this._qty(this._billable(c.utility, c.utility_export))} ${this._unit}</div>
+                )} · utility ${this._qty(this._utility(c))} ${this._unit}</div>
               </div>
               ${right}
               <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.58 12 13.17l4.59-4.59L18 10l-6 6-6-6z"/></svg>
@@ -586,7 +614,7 @@ class CheckMyBillCard extends HTMLElement {
     if (following && this._rangeNote) {
       parts.push(`<div class="note">${esc(this._rangeNote)}</div>`);
     } else if (following && this._range) {
-      parts.push(this._summary({ ...this._range, estimated: false }, { label: "Selected range" }));
+      parts.push(this._summary({ ...this._range, estimated: false }, { label: "Selected range", range: true }));
     } else if (following) {
       parts.push('<div class="muted">Loading the selected range…</div>');
     } else {

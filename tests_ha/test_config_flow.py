@@ -217,9 +217,9 @@ def test_grid_pairs_reads_both_layouts() -> None:
 
 
 def test_cycle_day_from_last_bill_end() -> None:
-    assert cycle_day_from(date(2026, 10, 18)) == 19
-    assert cycle_day_from(date(2026, 10, 31)) == 1
-    assert cycle_day_from(date(2026, 10, 28)) == 28  # 29th clamps to 28
+    assert cycle_day_from(date(2026, 10, 18)) == 18
+    assert cycle_day_from(date(2026, 10, 31)) == 28  # 31st clamps to 28
+    assert cycle_day_from(date(2026, 10, 28)) == 28
 
 
 # --- config flow -------------------------------------------------------------------------
@@ -268,7 +268,7 @@ async def test_opower_with_disabled_date_sensors(
     }
     options = result["options"]
     assert options[CONF_EXPORT_MODE] == "net_metering"
-    assert options[CONF_TOLERANCE] == 2.0
+    assert options[CONF_TOLERANCE] == 5.0
     (version,) = options[CONF_TARIFF]
     assert version["effective_from"] == TODAY.isoformat()
     assert (version["supply"], version["delivery"], version["fixed_monthly"]) == (0.11, 0.07, 8.0)
@@ -332,7 +332,7 @@ async def test_without_opower_grid_cycle_tariff(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Check My Bill"
-    assert result["data"] == {CONF_IMPORT_STAT: IMPORT, CONF_CYCLE_DAY: 19}
+    assert result["data"] == {CONF_IMPORT_STAT: IMPORT, CONF_CYCLE_DAY: 18}
     assert result["options"][CONF_TARIFF] == []
     assert result["result"].unique_id == IMPORT
 

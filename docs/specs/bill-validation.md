@@ -136,7 +136,7 @@ that date selection.
      UI.
 4. **Tariff step**: see §3.3. It can be skipped, in which case the integration validates
    kWh only.
-5. **Options flow:** edit everything above, plus the tariff, the tolerance (default 2%) and
+5. **Options flow:** edit everything above, plus the tariff, the tolerance (default 5%) and
    the export mode.
 
 The config flow stores **statistic IDs, not entity IDs**, where possible. Opower data
@@ -149,7 +149,7 @@ as a record when it closes.
 
 - **Current cycle:** `[start, end)` from the cycle sensors. Opower dates are local
   calendar dates, so `start` is local midnight on the start date and `end` is local
-  midnight on the day after the end date. In manual mode, the boundaries are derived from
+  midnight on the end (meter read) date. In manual mode, the boundaries are derived from
   `cycle_day`.
 - **Rollover detection:** watch the start-date sensor (state change), plus a daily time
   check for manual mode. When `start` advances, close the previous cycle by setting its end
@@ -262,7 +262,11 @@ the HA-measured band.
     utility statistic with no return statistic is taken to be net already). Both can be
     negative in a net-export month. The floor of 50 units keeps the band usable when a month
     nets out near zero. The return statistic must also have complete coverage.
-  - `tol` defaults to 2%.
+  - `tol` defaults to 5%.
+- **The bill comes first:** when Opower reports a billed quantity above zero, it is the
+  utility's figure, in place of the sum of the meter reads, which can differ from it. It is
+  already net under net metering, and incomplete reads do not matter. The card still shows
+  the reads under it.
 - **Status:**
   - `ok`: the utility kWh is inside the band.
   - `warn`: within 2 × tol of the band.
@@ -271,8 +275,7 @@ the HA-measured band.
     for an open cycle and `no_data` for a closed one, never `mismatch`. Missing export
     hours would otherwise inflate the netted low edge.
   - `no_data`: there is no utility statistic. Only the HA kWh and expected cost are shown.
-- **Why 2%:** the user's CTs are revenue grade, so measured and billed kWh should agree
-  closely. 2% is the starting default and can be changed in options.
+- **Why 5%:** 2% proved too tight against real bills. The tolerance can be changed in options.
 - **Calibration hint (display only):** in cycles with no export, show the ratio
   `utility_kwh / metered_kwh`. A stable offset means a calibration difference between
   the CTs and the meter, not a billing problem. With revenue-grade CTs it should stay well
@@ -475,4 +478,4 @@ CI (the existing workflow) runs ruff, `tests/`, `tests_ha/`, hassfest and HACS v
 | Q5 | Export compensation? | None. Zero-export with small uncompensated spill, so `export_mode: none` (user) |
 | Q6 | Backfill depth? | Up to 12 cycles, limited to the history actually available (user) |
 | Q7 | Bill entry in v1? | No. The integration is informational, not a bill tracker (user) |
-| Q8 | Default tolerance? | 2%. The CTs are revenue grade, so measured and billed values should agree closely (user) |
+| Q8 | Default tolerance? | 5%. Was 2%, which real bills showed to be too tight (user) |

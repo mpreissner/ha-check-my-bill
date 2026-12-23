@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -208,7 +209,7 @@ def test_reprice_follows_tariff_and_tolerance() -> None:
     assert (repriced.source, repriced.final) == (Source.BACKFILL, True)
     assert reprice(record, tariff=TARIFF) == record
 
-    # 300 utility kWh against a 303.5-305 band: outside 0.1%, inside 2%.
+    # 300 utility kWh against a 303.5-305 band: outside 0.1%, inside 5%.
     assert record.status is Status.OK
     assert reprice(record, tariff=TARIFF, tolerance=0.001).status is not Status.OK
     assert reprice(record, tariff=None).cost is None
@@ -229,10 +230,13 @@ def test_bill_round_trips_and_survives_reprice() -> None:
     assert CycleRecord.from_dict(data) == record
     assert reprice(record, tariff=None).bill == record.bill
 
+    assert record.utility_quantity == 301.0
+
     without = build_record(
         CYCLE, totals(), source=Source.USER, final=True, closed=True, tariff=None
     )
     assert without.to_dict()["bill"] is None
+    assert without.utility_quantity == 300.0
     legacy = without.to_dict()
     del legacy["bill"]
     assert CycleRecord.from_dict(legacy) == without
@@ -295,3 +299,18 @@ def test_upgrade_record_dict() -> None:
     assert upgrade_record_dict(current) == current
     assert upgrade_record_dict(legacy) == current
     assert "metered_kwh" in legacy  # the input is not changed
+
+
+def test_bill_decides_the_status_and_survives_reprice() -> None:
+    record = build_record(
+        CYCLE,
+        totals(utility=400.0),
+        source=Source.UTILITY,
+        final=True,
+        closed=True,
+        tariff=None,
+        bill=BilledAmounts(quantity=304.0, cost=55.5),
+    )
+    assert record.status is Status.OK
+    assert reprice(record, tariff=None).status is Status.OK
+    assert reprice(replace(record, bill=None), tariff=None).status is Status.MISMATCH

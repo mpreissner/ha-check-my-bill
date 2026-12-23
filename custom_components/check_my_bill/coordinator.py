@@ -157,7 +157,7 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
         if start_entity := data.get(CONF_CYCLE_START_ENTITY):
             start = _state_date(self.hass, start_entity)
             end = _state_date(self.hass, data.get(CONF_CYCLE_END_ENTITY, ""))
-            if start is None or end is None or end < start:
+            if start is None or end is None or end <= start:
                 return None
             return from_utility_dates(start, end), Source.UTILITY
         if cycle_day := data.get(CONF_CYCLE_DAY):
@@ -229,7 +229,9 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             await self._closed_record(b.cycle, Source.UTILITY, now.date(), bill=b.amounts)
             for b in result.compute
         ]
-        state.cycles = sorted([*result.keep, *added], key=lambda r: r.start, reverse=True)
+        # A kept record may only now have its bill, which changes what it is compared with.
+        kept = [self._reprice(r) for r in result.keep]
+        state.cycles = sorted([*kept, *added], key=lambda r: r.start, reverse=True)
         _LOGGER.debug("Merged %d bills from Opower, %d computed", len(bills), len(added))
 
     async def _async_update_data(self) -> BillData:
@@ -425,11 +427,11 @@ class CheckMyBillCoordinator(DataUpdateCoordinator[BillData]):
             translation_placeholders={"date": cycle_start.isoformat()},
         )
 
-    async def async_set_cycle_dates(self, cycle_start: date, start: date, last_day: date) -> None:
+    async def async_set_cycle_dates(self, cycle_start: date, start: date, end: date) -> None:
         """Move a closed cycle's estimated boundaries to the dates on the bill."""
-        if last_day < start:
+        if end <= start:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_dates")
-        new = Cycle(start, last_day + timedelta(days=1))
+        new = Cycle(start, end)
         async with self._lock:
             state = self._loaded_state()
             index = self._index(state, cycle_start)

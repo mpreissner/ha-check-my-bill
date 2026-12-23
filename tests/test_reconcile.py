@@ -1,9 +1,14 @@
+from functools import partial
+
 import pytest
 from core.compute import Coverage, CycleTotals
-from core.reconcile import Band, Status, band, calibration_ratio, reconcile
+from core.reconcile import Band, Status, band, calibration_ratio
+from core.reconcile import reconcile as reconcile_default
 from core.tariff import ExportMode
 
 FULL = Coverage(imports=1.0, exports=1.0, utility=1.0)
+# The band arithmetic below is worked at 2%.
+reconcile = partial(reconcile_default, tolerance=0.02)
 
 
 def make(
@@ -158,3 +163,42 @@ def test_calibration_ratio_needs_clean_cycle() -> None:
     partial = Coverage(imports=1.0, utility=0.5)
     assert calibration_ratio(make(50.0, export=0.0, coverage=partial)) is None
     assert calibration_ratio(make(1.0, metered=0.0, export=0.0)) is None
+
+
+def test_default_tolerance_is_five_percent() -> None:
+    assert reconcile_default(make(86.0), ExportMode.NONE, final=True).status is Status.OK
+    assert reconcile_default(make(90.0), ExportMode.NONE, final=True).status is Status.WARN
+
+
+@pytest.mark.parametrize("utility", [None, 90.0])
+def test_billed_quantity_replaces_the_reads(utility: float | None) -> None:
+    partial_reads = Coverage(imports=1.0, exports=1.0, utility=0.4)
+    totals = make(utility, coverage=partial_reads)
+    result = reconcile(totals, ExportMode.NONE, final=True, billed=74.3)
+    assert result.status is Status.OK
+
+
+def test_billed_quantity_is_already_net() -> None:
+    totals = CycleTotals(
+        metered=800.0,
+        export=300.0,
+        netted=600.0,
+        utility=800.0,
+        utility_export=250.0,
+        coverage=Coverage(imports=1.0, exports=1.0, utility=1.0, utility_exports=1.0),
+    )
+    # The reads net to 550, outside the band around 500; the bill says 500.
+    reads = reconcile(totals, ExportMode.NET_METERING, final=True)
+    billed = reconcile(totals, ExportMode.NET_METERING, final=True, billed=500.0)
+    assert (reads.status, billed.status) == (Status.MISMATCH, Status.OK)
+
+
+def test_billed_quantity_still_needs_full_meter_data() -> None:
+    totals = make(74.3, coverage=Coverage(imports=0.5, exports=1.0, utility=1.0))
+    result = reconcile(totals, ExportMode.NONE, final=True, billed=74.3)
+    assert result.status is Status.NO_DATA
+
+
+def test_zero_bill_falls_back_to_the_reads() -> None:
+    result = reconcile(make(74.3), ExportMode.NONE, final=True, billed=0.0)
+    assert result == reconcile(make(74.3), ExportMode.NONE, final=True)

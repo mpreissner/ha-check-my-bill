@@ -26,7 +26,7 @@ CONF_EXPORT_MODE = "export_mode"
 CONF_TOLERANCE = "tolerance"
 """Percent, e.g. 2.0 for 2%."""
 
-DEFAULT_TOLERANCE_PCT = 2.0
+DEFAULT_TOLERANCE_PCT = 5.0
 DEFAULT_GAS_TOLERANCE_PCT = 5.0
 
 UPDATE_INTERVAL = timedelta(hours=1)

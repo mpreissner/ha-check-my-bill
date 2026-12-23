@@ -12,7 +12,14 @@ from typing import Any
 
 from .compute import Coverage, CycleTotals, cost_basis
 from .cycles import Cycle
-from .reconcile import DEFAULT_TOLERANCE, Band, Status, calibration_ratio, reconcile
+from .reconcile import (
+    DEFAULT_TOLERANCE,
+    Band,
+    Status,
+    billed_value,
+    calibration_ratio,
+    reconcile,
+)
 from .tariff import CostBreakdown, ExportMode, Tariff, cost
 
 
@@ -68,6 +75,12 @@ class CycleRecord:
     def cycle(self) -> Cycle:
         """The cycle this record covers."""
         return Cycle(self.start, self.end)
+
+    @property
+    def utility_quantity(self) -> float | None:
+        """The utility's figure: the billed quantity, else the meter reads."""
+        billed = billed_value(None if self.bill is None else self.bill.quantity)
+        return self.utility if billed is None else billed
 
     @property
     def estimated(self) -> bool:
@@ -231,7 +244,13 @@ def build_record(
     ``in_progress``. ``cost_until`` (exclusive) prices only the days so far, for the open
     cycle; the monthly fixed charge is still prorated over the whole cycle.
     """
-    result = reconcile(totals, export_mode, final=closed, tolerance=tolerance)
+    result = reconcile(
+        totals,
+        export_mode,
+        final=closed,
+        tolerance=tolerance,
+        billed=None if bill is None else bill.quantity,
+    )
 
     expected: CostBreakdown | None = None
     basis_source: str | None = None

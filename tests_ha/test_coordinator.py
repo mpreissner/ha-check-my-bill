@@ -134,7 +134,7 @@ async def test_manual_cycle_backfills_history(
     assert entry.state is ConfigEntryState.LOADED
 
     assert state(hass, entry, "cycle_start").state == "2026-11-03"
-    assert state(hass, entry, "cycle_end").state == "2026-12-02"
+    assert state(hass, entry, "cycle_end").state == "2026-12-03"
     assert state(hass, entry, "cycle_status").state == "in_progress"
     assert float(state(hass, entry, "cycle_import").state) == pytest.approx(7 * 24 + 12)
     assert state(hass, entry, "cycle_start").attributes["estimated_dates"] is True
@@ -151,7 +151,7 @@ async def test_manual_cycle_backfills_history(
     assert float(last.state) == pytest.approx(745 * 0.99 * 0.15 + 9, abs=0.01)
     assert last.attributes["status"] == "ok"
     assert last.attributes["start"] == "2026-10-03"
-    assert last.attributes["end"] == "2026-11-02"
+    assert last.attributes["end"] == "2026-11-03"
 
     history = entry.runtime_data.data.history
     assert [r.start.isoformat() for r in history] == ["2026-10-03", "2026-09-03", "2026-08-03"]

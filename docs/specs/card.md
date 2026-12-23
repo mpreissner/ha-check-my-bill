@@ -48,7 +48,7 @@ collection_key: energy_my_dashboard   # optional, follow_energy only
 
 ### Current cycle
 
-- Label, dates (`start` – `last_day`, an "est." tag when `estimated`) and the status pill.
+- Label, dates (`start` – `end`, the read dates; a picked range shows `last_day`; an "est." tag when `estimated`) and the status pill.
 - While `in_progress`: a progress bar, "Day N of M" and the days left.
 - With a tariff: the projected bill (`projected_cost.total`) as the main figure and the
   expected cost so far (`expected_cost.total`) beside it. Both are hidden when

@@ -68,7 +68,7 @@ async def test_set_cycle_dates_moves_a_backfilled_cycle(
             "config_entry_id": entry.entry_id,
             "cycle_start": "2026-10-03",
             "start": "2026-10-05",
-            "end": "2026-11-02",
+            "end": "2026-11-03",
         },
     )
 
@@ -83,7 +83,7 @@ async def test_set_cycle_dates_moves_a_backfilled_cycle(
 
     last = state(hass, entry, "last_cycle_expected_cost")
     assert last.attributes["start"] == "2026-10-05"
-    assert last.attributes["end"] == "2026-11-02"
+    assert last.attributes["end"] == "2026-11-03"
     assert float(last.state) == pytest.approx(cycle_hours * UTILITY_PER_HOUR * 0.15 + 9, abs=0.01)
 
     stored = hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["cycles"][0]
@@ -97,7 +97,7 @@ async def test_set_cycle_dates_moves_a_backfilled_cycle(
     await _call(
         hass,
         "set_cycle_dates",
-        {"cycle_start": "2026-10-05", "start": "2026-10-04", "end": "2026-11-02"},
+        {"cycle_start": "2026-10-05", "start": "2026-10-04", "end": "2026-11-03"},
     )
     assert _starts(entry)[0] == "2026-10-04"
 
@@ -110,7 +110,7 @@ async def test_set_cycle_dates_moves_a_backfilled_cycle(
             "cycle_not_found",
         ),
         (
-            {"cycle_start": "2026-10-03", "start": "2026-10-10", "end": "2026-10-09"},
+            {"cycle_start": "2026-10-03", "start": "2026-10-10", "end": "2026-10-10"},
             "invalid_dates",
         ),
         (
@@ -197,7 +197,7 @@ async def test_options_change_reprices_history(
 ) -> None:
     entry = await _backfilled(hass, freezer)
     before = entry.runtime_data.data.history[0]
-    assert before.status == "ok"  # 1% apart, within the default 2%
+    assert before.status == "ok"  # 1% apart, within the default 5%
     assert before.cost is not None
 
     doubled = [{**TARIFF[0], "supply": 0.25}]

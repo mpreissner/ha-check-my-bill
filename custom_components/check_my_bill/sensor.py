@@ -43,10 +43,10 @@ def _last_closed_attrs(data: BillData) -> Mapping[str, Any] | None:
         return None
     return {
         "start": record.start.isoformat(),
-        "end": record.cycle.last_day.isoformat(),
+        "end": record.end.isoformat(),
         "estimated_dates": record.estimated,
         "metered": round(record.metered, 3),
-        "utility": None if record.utility is None else round(record.utility, 3),
+        "utility": None if (u := record.utility_quantity) is None else round(u, 3),
         "status": record.status.value,
         "deviation_pct": None if record.deviation_pct is None else round(record.deviation_pct, 2),
         "cost_basis": record.cost_basis,
@@ -104,8 +104,8 @@ SENSORS: tuple[BillSensorDescription, ...] = (
         key="cycle_end",
         translation_key="cycle_end",
         device_class=SensorDeviceClass.DATE,
-        # The inclusive last day, as the utility prints it on the bill.
-        value_fn=lambda d: d.current.cycle.last_day,
+        # The closing read date, as the utility prints it.
+        value_fn=lambda d: d.current.end,
     ),
     BillSensorDescription(
         key="last_cycle_expected_cost",

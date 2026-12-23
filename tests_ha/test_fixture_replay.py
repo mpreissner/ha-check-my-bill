@@ -134,7 +134,7 @@ async def test_replay_real_site(hass: HomeAssistant, freezer: FrozenDateTimeFact
 
     # The current cycle comes from the utility's dates, with Opower about two days behind.
     current = data.current
-    assert (current.start.isoformat(), current.end.isoformat()) == ("2026-10-19", "2026-11-20")
+    assert (current.start.isoformat(), current.end.isoformat()) == ("2026-10-19", "2026-11-19")
     assert not current.estimated
     now_hour = utc(FIXTURE["taken_at"])
     assert current.metered == pytest.approx(
@@ -145,9 +145,9 @@ async def test_replay_real_site(hass: HomeAssistant, freezer: FrozenDateTimeFact
     assert current.status == "in_progress"
     assert current.cost_basis == "meter"
 
-    # The projection scales the metered kWh to the whole 32-day cycle.
+    # The projection scales the metered kWh to the whole 31-day cycle.
     elapsed = (now_hour - local(2026, 10, 19)).total_seconds() / 3600
-    whole = (local(2026, 11, 20) - local(2026, 10, 19)).total_seconds() / 3600
+    whole = (local(2026, 11, 19) - local(2026, 10, 19)).total_seconds() / 3600
     assert data.projected_cost is not None
     assert data.projected_cost.total == pytest.approx(
         current.metered * whole / elapsed * 0.18 + 8.0, rel=1e-6

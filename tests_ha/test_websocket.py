@@ -66,7 +66,7 @@ async def test_cycles(hass: HomeAssistant, client: Any, entry_id: str) -> None:
     assert result["currency"] == hass.config.currency
     assert (result["meter"], result["unit"]) == ("electric", "kWh")
     assert result["export_mode"] == "none"
-    assert result["tolerance_pct"] == 2.0
+    assert result["tolerance_pct"] == 5.0
     assert result["has_tariff"] is True
 
     current = result["current"]
